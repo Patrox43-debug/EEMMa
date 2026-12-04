@@ -123,17 +123,20 @@ def get_db():
 
 
 def _ensure_entregas_equipos_table(cursor):
-    """Asegura la tabla e índices de entregas_equipos incluyendo columnas serie e items_json."""
+    """Asegura la tabla e índices de entregas_equipos incluyendo columnas serie, items_json, tipo_acta, estado_equipo y ubicacion."""
     cursor.execute("""
     CREATE TABLE IF NOT EXISTS entregas_equipos (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         folio TEXT UNIQUE,
+        tipo_acta TEXT NOT NULL DEFAULT 'ENTREGA',
         nombre_equipo TEXT NOT NULL,
         marca TEXT,
         modelo TEXT,
         serie TEXT,
         inventario TEXT NOT NULL,
         servicio TEXT NOT NULL,
+        ubicacion TEXT,
+        estado_equipo TEXT DEFAULT 'Operativo',
         nombre_receptor TEXT NOT NULL,
         usuario_entrega TEXT NOT NULL,
         firma_data TEXT,
@@ -144,7 +147,10 @@ def _ensure_entregas_equipos_table(cursor):
     """)
     for col_stmt in [
         "ALTER TABLE entregas_equipos ADD COLUMN serie TEXT;",
-        "ALTER TABLE entregas_equipos ADD COLUMN items_json TEXT;"
+        "ALTER TABLE entregas_equipos ADD COLUMN items_json TEXT;",
+        "ALTER TABLE entregas_equipos ADD COLUMN tipo_acta TEXT DEFAULT 'ENTREGA';",
+        "ALTER TABLE entregas_equipos ADD COLUMN estado_equipo TEXT DEFAULT 'Operativo';",
+        "ALTER TABLE entregas_equipos ADD COLUMN ubicacion TEXT;"
     ]:
         try:
             cursor.execute(col_stmt)
@@ -153,6 +159,32 @@ def _ensure_entregas_equipos_table(cursor):
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_entregas_eq_fecha ON entregas_equipos(fecha);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_entregas_eq_servicio ON entregas_equipos(servicio);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_entregas_eq_inventario ON entregas_equipos(inventario);")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_entregas_eq_tipo ON entregas_equipos(tipo_acta);")
+
+
+def _ensure_equipo_historial_table(cursor):
+    """Asegura la tabla equipo_historial para trazabilidad de estados, ubicaciones y actas."""
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS equipo_historial (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        id_equipo INTEGER,
+        folio_documento TEXT,
+        tipo_evento TEXT NOT NULL,
+        estado_anterior TEXT,
+        estado_nuevo TEXT,
+        ubicacion_anterior TEXT,
+        ubicacion_nueva TEXT,
+        servicio TEXT,
+        usuario TEXT,
+        detalle TEXT,
+        referencia_tipo TEXT,
+        referencia_id INTEGER,
+        fecha DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_eq_hist_id_eq ON equipo_historial(id_equipo);")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_eq_hist_folio ON equipo_historial(folio_documento);")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_eq_hist_ref ON equipo_historial(referencia_tipo, referencia_id);")
 
 
 def _ensure_tareas_tables(cursor):
@@ -383,8 +415,11 @@ def ensure_db_initialized():
         except Exception:
             pass
 
-        # 5.3 Tabla entregas_equipos (Actas de entrega formal de equipos médicos a servicios clínicos)
+        # 5.3 Tabla entregas_equipos (Actas de entrega y retiro formal de equipos médicos)
         _ensure_entregas_equipos_table(cursor)
+
+        # 5.4 Tabla equipo_historial (Trazabilidad de cambios de estado, ubicación y actas)
+        _ensure_equipo_historial_table(cursor)
 
         # 6. Tabla unidades
         cursor.execute("""
@@ -552,13 +587,13 @@ def get_app_version():
     Permite a la aplicación Android detectar versiones nuevas y descargarlas directamente.
     """
     return {
-        "version_name": "1.12.10",
-        "version_code": 39,
-        "release_tag": "v1.12.10",
-        "download_url": "https://github.com/Patrox43-debug/EEMMa/releases/download/v1.12.10/EEMM.apk",
+        "version_name": "1.12.11",
+        "version_code": 40,
+        "release_tag": "v1.12.11",
+        "download_url": "https://github.com/Patrox43-debug/EEMMa/releases/download/v1.12.11/EEMM.apk",
         "latest_url": "https://github.com/Patrox43-debug/EEMMa/releases/latest/download/EEMM.apk",
-        "notes": "• Catálogo de Equipos: pestaña desplegable con listado completo de datos (nombre, marca, modelo, serie, inventario, fecha de fabricación, licitación, orden de compra, proveedor, RUT proveedor, garantía, estado y ubicación).\n• Edición completa de ficha técnica de equipos desde el catálogo.",
-        "published_at": "2026-12-04T07:25:00-03:00"
+        "notes": "• Entrega y Retiro de Equipos: apartado de retiro con los mismos campos de entrega, más ubicación y estado operativo en ambas actas.\n• Sincronización automática de estado y ubicación al historial del equipo.\n• Catálogo de Equipos: botón en el desplegable para ver historial de cambios y documentos relacionados (PDF).",
+        "published_at": "2026-12-04T08:10:00-03:00"
     }
 
 def save_base64_image(data_uri: str, prefix: str) -> Optional[str]:
@@ -1351,6 +1386,29 @@ def update_equipo(id_equipo: int, eq: EquipoUpdate):
             updated["categoria"], updated["estado"], updated["ubicacion"], updated["detalles"],
             id_equipo
         ))
+
+        estado_ant = current.get("estado") or "Operativo"
+        ubic_ant = current.get("ubicacion") or ""
+        estado_nvo = updated["estado"] or "Operativo"
+        ubic_nvo = updated["ubicacion"] or ""
+        if estado_ant != estado_nvo or ubic_ant != ubic_nvo:
+            _ensure_equipo_historial_table(cursor)
+            detalles_cambio = []
+            if estado_ant != estado_nvo:
+                detalles_cambio.append(f"Estado: {estado_ant} → {estado_nvo}")
+            if ubic_ant != ubic_nvo:
+                detalles_cambio.append(f"Ubicación: {ubic_ant or 'Sin asignar'} → {ubic_nvo or 'Sin asignar'}")
+            cursor.execute("""
+                INSERT INTO equipo_historial (
+                    id_equipo, folio_documento, tipo_evento, estado_anterior, estado_nuevo,
+                    ubicacion_anterior, ubicacion_nueva, servicio, usuario, detalle,
+                    referencia_tipo, referencia_id, fecha
+                ) VALUES (?, NULL, 'ACTUALIZACION_FICHA', ?, ?, ?, ?, ?, 'Catálogo EEMM', ?, 'equipo', ?, datetime('now', 'localtime'))
+            """, (
+                id_equipo, estado_ant, estado_nvo, ubic_ant or None, ubic_nvo or None,
+                ubic_nvo or None, " | ".join(detalles_cambio), id_equipo
+            ))
+
         conn.commit()
         cursor.execute(f"SELECT {EQUIPOS_SELECT_COLS} FROM equipos WHERE id_equipo = ?", (id_equipo,))
         return dict(cursor.fetchone())
@@ -1361,6 +1419,470 @@ def update_equipo(id_equipo: int, eq: EquipoUpdate):
         raise HTTPException(status_code=500, detail=f"Error al actualizar equipo: {str(e)}")
     finally:
         conn.close()
+
+
+def _is_generic_id_token(val: Optional[str]) -> bool:
+    s = (val or "").strip().upper()
+    return s in ("", "S/N", "S/S", "S/I", "SN", "N/A", "NA", "-", "--", "VARIOS")
+
+
+def _find_matching_equipo(
+    cursor,
+    id_equipo: Optional[int] = None,
+    nombre: Optional[str] = None,
+    marca: Optional[str] = None,
+    modelo: Optional[str] = None,
+    serie: Optional[str] = None,
+    inventario: Optional[str] = None
+) -> Optional[dict]:
+    """Busca un equipo en el catálogo maestro por id_equipo, inventario, serie o nombre+marca+modelo."""
+    if id_equipo:
+        cursor.execute(f"SELECT {EQUIPOS_SELECT_COLS} FROM equipos WHERE id_equipo = ? LIMIT 1", (id_equipo,))
+        r = cursor.fetchone()
+        if r:
+            return dict(r)
+
+    inv_c = (inventario or "").strip()
+    if not _is_generic_id_token(inv_c):
+        cursor.execute(
+            f"SELECT {EQUIPOS_SELECT_COLS} FROM equipos WHERE LOWER(TRIM(COALESCE(inventario, ''))) = LOWER(?) LIMIT 1",
+            (inv_c,)
+        )
+        r = cursor.fetchone()
+        if r:
+            return dict(r)
+        # También buscar por INV-<codigo_origen> o serie igual al inventario
+        if inv_c.upper().startswith("INV-") and inv_c[4:].isdigit():
+            cursor.execute(
+                f"SELECT {EQUIPOS_SELECT_COLS} FROM equipos WHERE codigo_origen = ? LIMIT 1",
+                (int(inv_c[4:]),)
+            )
+            r = cursor.fetchone()
+            if r:
+                return dict(r)
+
+    ser_c = (serie or "").strip()
+    if not _is_generic_id_token(ser_c):
+        cursor.execute(
+            f"SELECT {EQUIPOS_SELECT_COLS} FROM equipos WHERE LOWER(TRIM(COALESCE(serie, ''))) = LOWER(?) LIMIT 1",
+            (ser_c,)
+        )
+        r = cursor.fetchone()
+        if r:
+            return dict(r)
+
+    nom_c = (nombre or "").strip()
+    if nom_c:
+        mar_c = (marca or "").strip()
+        mod_c = (modelo or "").strip()
+        if mar_c and mod_c:
+            cursor.execute(
+                f"""SELECT {EQUIPOS_SELECT_COLS} FROM equipos
+                    WHERE LOWER(TRIM(nombre)) = LOWER(?)
+                      AND LOWER(TRIM(COALESCE(marca, ''))) = LOWER(?)
+                      AND LOWER(TRIM(COALESCE(modelo, ''))) = LOWER(?)
+                    LIMIT 1""",
+                (nom_c, mar_c, mod_c)
+            )
+            r = cursor.fetchone()
+            if r:
+                return dict(r)
+        cursor.execute(
+            f"SELECT {EQUIPOS_SELECT_COLS} FROM equipos WHERE LOWER(TRIM(nombre)) = LOWER(?) LIMIT 1",
+            (nom_c,)
+        )
+        r = cursor.fetchone()
+        if r:
+            return dict(r)
+    return None
+
+
+def _sync_equipo_estado_y_historial(
+    cursor,
+    item_dict: dict,
+    estado_nuevo: Optional[str],
+    ubicacion_nueva: Optional[str],
+    servicio: Optional[str],
+    folio: str,
+    tipo_evento: str,
+    usuario: str,
+    detalle: str,
+    referencia_tipo: str,
+    referencia_id: int
+):
+    """Sincroniza estado y ubicación en tabla equipos cuando cambia en un acta y registra el historial."""
+    _ensure_equipo_historial_table(cursor)
+    matched = _find_matching_equipo(
+        cursor,
+        id_equipo=item_dict.get("id_equipo"),
+        nombre=item_dict.get("nombre_equipo") or item_dict.get("nombre"),
+        marca=item_dict.get("marca"),
+        modelo=item_dict.get("modelo"),
+        serie=item_dict.get("serie"),
+        inventario=item_dict.get("inventario")
+    )
+
+    est_nvo = (estado_nuevo or "").strip() or None
+    ubi_nvo = (ubicacion_nueva or "").strip() or (servicio or "").strip() or None
+
+    if matched:
+        id_eq = matched["id_equipo"]
+        est_ant = matched.get("estado") or "Operativo"
+        ubi_ant = matched.get("ubicacion") or None
+        final_est = est_nvo or est_ant
+        final_ubi = ubi_nvo if ubi_nvo is not None else ubi_ant
+
+        inv_actual = matched.get("inventario")
+        inv_item = (item_dict.get("inventario") or "").strip()
+        final_inv = inv_actual if not _is_generic_id_token(inv_actual) else (inv_item if not _is_generic_id_token(inv_item) else inv_actual)
+
+        cursor.execute(
+            "UPDATE equipos SET estado = ?, ubicacion = ?, inventario = ? WHERE id_equipo = ?",
+            (final_est, final_ubi, final_inv, id_eq)
+        )
+        item_dict["id_equipo"] = id_eq
+
+        cursor.execute("""
+            INSERT INTO equipo_historial (
+                id_equipo, folio_documento, tipo_evento, estado_anterior, estado_nuevo,
+                ubicacion_anterior, ubicacion_nueva, servicio, usuario, detalle,
+                referencia_tipo, referencia_id, fecha
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now', 'localtime'))
+        """, (
+            id_eq, folio, tipo_evento, est_ant, final_est,
+            ubi_ant, final_ubi, servicio or final_ubi, usuario, detalle,
+            referencia_tipo, referencia_id
+        ))
+    else:
+        cursor.execute("""
+            INSERT INTO equipo_historial (
+                id_equipo, folio_documento, tipo_evento, estado_anterior, estado_nuevo,
+                ubicacion_anterior, ubicacion_nueva, servicio, usuario, detalle,
+                referencia_tipo, referencia_id, fecha
+            ) VALUES (NULL, ?, ?, NULL, ?, NULL, ?, ?, ?, ?, ?, ?, datetime('now', 'localtime'))
+        """, (
+            folio, tipo_evento, est_nvo or "Operativo", ubi_nvo,
+            servicio or ubi_nvo, usuario, detalle, referencia_tipo, referencia_id
+        ))
+
+
+@app.get("/api/equipos/{id_equipo}/historial")
+def get_equipo_historial_y_documentos(id_equipo: int):
+    """Retorna el historial completo de estados/eventos y documentos relacionados (PDFs) de un equipo médico."""
+    conn = get_db()
+    cursor = conn.cursor()
+    _ensure_equipo_historial_table(cursor)
+    _ensure_entregas_equipos_table(cursor)
+
+    cursor.execute(f"SELECT {EQUIPOS_SELECT_COLS} FROM equipos WHERE id_equipo = ?", (id_equipo,))
+    eq_row = cursor.fetchone()
+    if not eq_row:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Equipo médico no encontrado")
+
+    equipo = dict(eq_row)
+    nom_eq = (equipo.get("nombre") or "").strip()
+    ser_eq = (equipo.get("serie") or "").strip()
+    inv_eq = (equipo.get("inventario") or "").strip()
+    mar_eq = (equipo.get("marca") or "").strip()
+    mod_eq = (equipo.get("modelo") or "").strip()
+
+    historial = []
+    documentos = []
+    seen_docs = set()
+
+    def _add_doc(doc_key: str, doc_obj: dict):
+        if doc_key in seen_docs:
+            return
+        seen_docs.add(doc_key)
+        documentos.append(doc_obj)
+
+    def _matches_item(item_nom: str, item_ser: str, item_inv: str, item_id: Any = None, item_mar: str = "", item_mod: str = "") -> bool:
+        if item_id is not None and str(item_id).isdigit() and int(item_id) == id_equipo:
+            return True
+        if not _is_generic_id_token(inv_eq) and (item_inv or "").strip().lower() == inv_eq.lower():
+            return True
+        if not _is_generic_id_token(ser_eq) and (item_ser or "").strip().lower() == ser_eq.lower():
+            return True
+        if not _is_generic_id_token(inv_eq) and (item_ser or "").strip().lower() == inv_eq.lower():
+            return True
+        if nom_eq and (item_nom or "").strip().lower() == nom_eq.lower():
+            if _is_generic_id_token(ser_eq):
+                if mar_eq and mod_eq:
+                    return (item_mar or "").strip().lower() == mar_eq.lower() and (item_mod or "").strip().lower() == mod_eq.lower()
+                return True
+        return False
+
+    # 1. Eventos registrados en equipo_historial
+    cursor.execute("""
+        SELECT id, id_equipo, folio_documento, tipo_evento, estado_anterior, estado_nuevo,
+               ubicacion_anterior, ubicacion_nueva, servicio, usuario, detalle,
+               referencia_tipo, referencia_id,
+               strftime('%d/%m/%Y %H:%M', fecha) as fecha_fmt, fecha
+        FROM equipo_historial
+        WHERE id_equipo = ?
+        ORDER BY fecha DESC, id DESC
+    """, (id_equipo,))
+    for r in cursor.fetchall():
+        d = dict(r)
+        pdf_url = None
+        if d.get("referencia_tipo") == "entrega_equipo" and d.get("referencia_id"):
+            pdf_url = f"/api/entregas-equipos/{d['referencia_id']}/pdf"
+        historial.append({
+            "fuente": "historial",
+            "fecha": d.get("fecha") or "",
+            "fecha_fmt": d.get("fecha_fmt") or d.get("fecha") or "",
+            "tipo": d.get("tipo_evento") or "EVENTO",
+            "folio": d.get("folio_documento") or "",
+            "estado_anterior": d.get("estado_anterior"),
+            "estado_nuevo": d.get("estado_nuevo"),
+            "ubicacion_anterior": d.get("ubicacion_anterior"),
+            "ubicacion_nueva": d.get("ubicacion_nueva"),
+            "servicio": d.get("servicio") or "",
+            "usuario": d.get("usuario") or "Unidad EEMM",
+            "detalle": d.get("detalle") or "",
+            "pdf_url": pdf_url
+        })
+
+    # 2. Actas de Entrega / Retiro relacionadas
+    cursor.execute("""
+        SELECT id, folio, COALESCE(tipo_acta, 'ENTREGA') as tipo_acta,
+               nombre_equipo, marca, modelo, serie, inventario,
+               servicio, ubicacion, estado_equipo, nombre_receptor, usuario_entrega,
+               observaciones, items_json,
+               strftime('%d/%m/%Y %H:%M', fecha) as fecha_fmt, fecha
+        FROM entregas_equipos
+        ORDER BY id DESC
+    """)
+    for r in cursor.fetchall():
+        act = _parse_entrega_equipo_row(dict(r))
+        items_act = act.get("items") or []
+        matched_act = False
+        for it in items_act:
+            if _matches_item(
+                it.get("nombre_equipo") or "",
+                it.get("serie") or "",
+                it.get("inventario") or "",
+                it.get("id_equipo"),
+                it.get("marca") or "",
+                it.get("modelo") or ""
+            ):
+                matched_act = True
+                break
+        if not matched_act:
+            matched_act = _matches_item(
+                act.get("nombre_equipo") or "",
+                act.get("serie") or "",
+                act.get("inventario") or "",
+                None,
+                act.get("marca") or "",
+                act.get("modelo") or ""
+            )
+
+        if matched_act:
+            tipo_a = (act.get("tipo_acta") or "ENTREGA").upper()
+            folio_a = act.get("folio") or f"{'RET' if tipo_a == 'RETIRO' else 'ENT'}-EQ-{act['id']}"
+            titulo_doc = f"Acta de {'Retiro' if tipo_a == 'RETIRO' else 'Entrega'} ({folio_a})"
+            est_a = act.get("estado_equipo") or "Operativo"
+            ubi_a = act.get("ubicacion") or act.get("servicio") or ""
+            _add_doc(f"entrega_eq_{act['id']}", {
+                "tipo": f"ACTA_{tipo_a}",
+                "etiqueta": "Acta de Retiro" if tipo_a == "RETIRO" else "Acta de Entrega",
+                "folio": folio_a,
+                "fecha": act.get("fecha") or "",
+                "fecha_fmt": act.get("fecha_fmt") or act.get("fecha") or "",
+                "titulo": titulo_doc,
+                "subtitulo": f"Servicio: {act.get('servicio') or '-'} · Ubicación: {ubi_a or '-'} · Estado: {est_a}",
+                "estado_equipo": est_a,
+                "ubicacion": ubi_a,
+                "servicio": act.get("servicio") or "",
+                "usuario": act.get("usuario_entrega") or "",
+                "pdf_url": f"/api/entregas-equipos/{act['id']}/pdf",
+                "download_filename": f"Acta_{'Retiro' if tipo_a == 'RETIRO' else 'Entrega'}_{folio_a.replace('/', '_')}.pdf"
+            })
+            # Si aún no hay evento en equipo_historial para esta acta, añadirlo al timeline
+            already_in_hist = any(
+                h.get("folio") == folio_a and h.get("fuente") == "historial"
+                for h in historial
+            )
+            if not already_in_hist:
+                historial.append({
+                    "fuente": "acta",
+                    "fecha": act.get("fecha") or "",
+                    "fecha_fmt": act.get("fecha_fmt") or act.get("fecha") or "",
+                    "tipo": tipo_a,
+                    "folio": folio_a,
+                    "estado_anterior": None,
+                    "estado_nuevo": est_a,
+                    "ubicacion_anterior": None,
+                    "ubicacion_nueva": ubi_a,
+                    "servicio": act.get("servicio") or "",
+                    "usuario": act.get("usuario_entrega") or "Técnico EEMM",
+                    "detalle": act.get("observaciones") or f"{'Retiro desde' if tipo_a == 'RETIRO' else 'Entrega a'} {act.get('servicio') or ''}",
+                    "pdf_url": f"/api/entregas-equipos/{act['id']}/pdf"
+                })
+
+    # 3. Chequeos Preventivos Individuales (tabla registros)
+    cursor.execute("""
+        SELECT id_registro, strftime('%d/%m/%Y %H:%M', fecha) as fecha_fmt, fecha,
+               usuario, nombre_equipo, marca, modelo, serie, unidad, categoria, obs, idpdf
+        FROM registros
+        ORDER BY fecha DESC, id_registro DESC
+        LIMIT 500
+    """)
+    for r in cursor.fetchall():
+        reg = dict(r)
+        if _matches_item(
+            reg.get("nombre_equipo") or "",
+            reg.get("serie") or "",
+            "",
+            None,
+            reg.get("marca") or "",
+            reg.get("modelo") or ""
+        ):
+            folio_chk = reg.get("idpdf") or f"CHK-{reg['id_registro']}"
+            _add_doc(f"chequeo_{reg['id_registro']}", {
+                "tipo": "CHEQUEO",
+                "etiqueta": "Chequeo Preventivo",
+                "folio": folio_chk,
+                "fecha": reg.get("fecha") or "",
+                "fecha_fmt": reg.get("fecha_fmt") or reg.get("fecha") or "",
+                "titulo": f"Chequeo Preventivo ({folio_chk})",
+                "subtitulo": f"Servicio: {reg.get('unidad') or '-'} · Técnico: {reg.get('usuario') or '-'}",
+                "estado_equipo": "",
+                "ubicacion": reg.get("unidad") or "",
+                "servicio": reg.get("unidad") or "",
+                "usuario": reg.get("usuario") or "",
+                "pdf_url": f"/api/chequeos/{reg['id_registro']}/pdf",
+                "download_filename": f"Chequeo_EEMM_{reg['id_registro']}.pdf"
+            })
+            historial.append({
+                "fuente": "chequeo",
+                "fecha": reg.get("fecha") or "",
+                "fecha_fmt": reg.get("fecha_fmt") or reg.get("fecha") or "",
+                "tipo": "CHEQUEO_PREVENTIVO",
+                "folio": folio_chk,
+                "estado_anterior": None,
+                "estado_nuevo": None,
+                "ubicacion_anterior": None,
+                "ubicacion_nueva": reg.get("unidad") or None,
+                "servicio": reg.get("unidad") or "",
+                "usuario": reg.get("usuario") or "Técnico EEMM",
+                "detalle": reg.get("obs") or f"Chequeo preventivo ({reg.get('categoria') or 'GENERAL'})",
+                "pdf_url": f"/api/chequeos/{reg['id_registro']}/pdf"
+            })
+
+    # 4. Revisiones Consolidadas por Servicio (tabla revisiones_servicio)
+    try:
+        cursor.execute("""
+            SELECT id_revision, folio, unidad, strftime('%d/%m/%Y %H:%M', fecha) as fecha_fmt, fecha,
+                   usuario, supervisor, obs_general, equipos_json
+            FROM revisiones_servicio
+            ORDER BY fecha DESC, id_revision DESC
+            LIMIT 200
+        """)
+        for r in cursor.fetchall():
+            rev = dict(r)
+            eq_list = []
+            try:
+                eq_list = json.loads(rev.get("equipos_json") or "[]")
+            except Exception:
+                eq_list = []
+            found_eq = None
+            for it in eq_list:
+                if _matches_item(
+                    it.get("nombre") or it.get("nombre_equipo") or "",
+                    it.get("serie") or "",
+                    it.get("inventario") or "",
+                    it.get("id_equipo"),
+                    it.get("marca") or "",
+                    it.get("modelo") or ""
+                ):
+                    found_eq = it
+                    break
+            if found_eq:
+                folio_rev = rev.get("folio") or str(rev["id_revision"])
+                est_rev = found_eq.get("estado") or ""
+                _add_doc(f"rev_{rev['id_revision']}", {
+                    "tipo": "REVISION_SERVICIO",
+                    "etiqueta": "Revisión Servicio",
+                    "folio": folio_rev,
+                    "fecha": rev.get("fecha") or "",
+                    "fecha_fmt": rev.get("fecha_fmt") or rev.get("fecha") or "",
+                    "titulo": f"Revisión por Servicio ({folio_rev})",
+                    "subtitulo": f"Servicio: {rev.get('unidad') or '-'} · Estado en revisión: {est_rev or '-'}",
+                    "estado_equipo": est_rev,
+                    "ubicacion": rev.get("unidad") or "",
+                    "servicio": rev.get("unidad") or "",
+                    "usuario": rev.get("usuario") or "",
+                    "pdf_url": f"/api/revisiones-servicio/{folio_rev}/pdf",
+                    "download_filename": f"Reporte_Servicio_{folio_rev}.pdf"
+                })
+                historial.append({
+                    "fuente": "revision_servicio",
+                    "fecha": rev.get("fecha") or "",
+                    "fecha_fmt": rev.get("fecha_fmt") or rev.get("fecha") or "",
+                    "tipo": "REVISION_SERVICIO",
+                    "folio": folio_rev,
+                    "estado_anterior": None,
+                    "estado_nuevo": est_rev or None,
+                    "ubicacion_anterior": None,
+                    "ubicacion_nueva": rev.get("unidad") or None,
+                    "servicio": rev.get("unidad") or "",
+                    "usuario": rev.get("usuario") or "Técnico EEMM",
+                    "detalle": found_eq.get("obs") or rev.get("obs_general") or f"Inspección en servicio {rev.get('unidad') or ''}",
+                    "pdf_url": f"/api/revisiones-servicio/{folio_rev}/pdf"
+                })
+    except Exception:
+        pass
+
+    # 5. Reparaciones registradas (tabla reparaciones)
+    try:
+        cursor.execute("""
+            SELECT id_reparacion, strftime('%d/%m/%Y %H:%M', fecha) as fecha_fmt, fecha,
+                   usuario, equipo, marca, modelo, serie, destino, parte_reparada, obs
+            FROM reparaciones
+            ORDER BY id_reparacion DESC
+            LIMIT 300
+        """)
+        for r in cursor.fetchall():
+            rep = dict(r)
+            if _matches_item(
+                rep.get("equipo") or "",
+                rep.get("serie") or "",
+                "",
+                None,
+                rep.get("marca") or "",
+                rep.get("modelo") or ""
+            ):
+                historial.append({
+                    "fuente": "reparacion",
+                    "fecha": rep.get("fecha") or "",
+                    "fecha_fmt": rep.get("fecha_fmt") or rep.get("fecha") or "",
+                    "tipo": "REPARACION",
+                    "folio": f"REP-{rep['id_reparacion']}",
+                    "estado_anterior": None,
+                    "estado_nuevo": None,
+                    "ubicacion_anterior": None,
+                    "ubicacion_nueva": rep.get("destino") or None,
+                    "servicio": rep.get("destino") or "",
+                    "usuario": rep.get("usuario") or "Técnico EEMM",
+                    "detalle": f"Parte: {rep.get('parte_reparada') or '-'}. {rep.get('obs') or ''}".strip(),
+                    "pdf_url": None
+                })
+    except Exception:
+        pass
+
+    conn.close()
+
+    historial.sort(key=lambda x: str(x.get("fecha") or ""), reverse=True)
+    documentos.sort(key=lambda x: str(x.get("fecha") or ""), reverse=True)
+
+    return {
+        "equipo": equipo,
+        "historial": historial,
+        "documentos": documentos
+    }
 
 @app.get("/api/unidades")
 def get_unidades():
@@ -2939,20 +3461,26 @@ def export_entregas_pdf(
 
 
 # -------------------------------------------------------------
-# MÓDULO ENTREGA DE EQUIPOS MÉDICOS (ACTAS Y REPORTES PDF)
+# MÓDULO ENTREGA Y RETIRO DE EQUIPOS MÉDICOS (ACTAS Y REPORTES PDF)
 # -------------------------------------------------------------
 
 class EntregaEquipoItemDetail(BaseModel):
+    id_equipo: Optional[int] = None
     nombre_equipo: str
     marca: Optional[str] = None
     modelo: Optional[str] = None
     serie: Optional[str] = None
     inventario: Optional[str] = None
     anio_fabricacion: Optional[str] = None
+    ubicacion: Optional[str] = None
+    estado_equipo: Optional[str] = None
+    estado: Optional[str] = None
 
 
 class EntregaEquipoCreate(BaseModel):
+    tipo_acta: Optional[str] = "ENTREGA"  # ENTREGA | RETIRO
     items: Optional[List[EntregaEquipoItemDetail]] = None
+    id_equipo: Optional[int] = None
     nombre_equipo: Optional[str] = None
     marca: Optional[str] = None
     modelo: Optional[str] = None
@@ -2960,14 +3488,32 @@ class EntregaEquipoCreate(BaseModel):
     inventario: Optional[str] = None
     anio_fabricacion: Optional[str] = None
     servicio: str
+    ubicacion: Optional[str] = None
+    estado_equipo: Optional[str] = None
+    estado: Optional[str] = None
     nombre_receptor: str
     usuario_entrega: Optional[str] = None
     firma_data: Optional[str] = None
     observaciones: Optional[str] = None
 
 
+def _normalize_tipo_acta(raw_tipo: Optional[str], folio: Optional[str] = None) -> str:
+    if raw_tipo and "retir" in raw_tipo.lower():
+        return "RETIRO"
+    if folio and str(folio).upper().startswith("RET-"):
+        return "RETIRO"
+    return "ENTREGA"
+
+
 def _parse_entrega_equipo_row(row_dict: dict) -> dict:
     """Deserializa items_json en lista estructurada de equipos manteniendo retrocompatibilidad y normalizando ortografía."""
+    tipo_acta = _normalize_tipo_acta(row_dict.get("tipo_acta"), row_dict.get("folio"))
+    row_dict["tipo_acta"] = tipo_acta
+    estado_global = (row_dict.get("estado_equipo") or "Operativo").strip()
+    ubic_global = (row_dict.get("ubicacion") or row_dict.get("servicio") or "").strip()
+    row_dict["estado_equipo"] = estado_global
+    row_dict["ubicacion"] = ubic_global
+
     raw_items = row_dict.get("items_json")
     parsed = []
     if raw_items:
@@ -2985,9 +3531,11 @@ def _parse_entrega_equipo_row(row_dict: dict) -> dict:
             "serie": row_dict.get("serie") or "",
             "inventario": row_dict.get("inventario") or "S/I",
             "anio_fabricacion": row_dict.get("anio_fabricacion") or "",
+            "ubicacion": ubic_global,
+            "estado_equipo": estado_global,
         }]
 
-    # Corrección ortográfica automática (geringa -> jeringa)
+    # Corrección ortográfica automática (geringa -> jeringa) y normalización de estado/ubicación por ítem
     if row_dict.get("nombre_equipo"):
         row_dict["nombre_equipo"] = row_dict["nombre_equipo"].replace("geringa", "jeringa").replace("Geringa", "Jeringa")
     if row_dict.get("observaciones"):
@@ -2995,6 +3543,10 @@ def _parse_entrega_equipo_row(row_dict: dict) -> dict:
     for it in parsed:
         if it.get("nombre_equipo"):
             it["nombre_equipo"] = it["nombre_equipo"].replace("geringa", "jeringa").replace("Geringa", "Jeringa")
+        if not it.get("ubicacion"):
+            it["ubicacion"] = ubic_global
+        if not it.get("estado_equipo"):
+            it["estado_equipo"] = it.get("estado") or estado_global
 
     row_dict["items"] = parsed
     return row_dict
@@ -3002,13 +3554,23 @@ def _parse_entrega_equipo_row(row_dict: dict) -> dict:
 
 @app.post("/api/entregas-equipos")
 def create_entrega_equipo(item: EntregaEquipoCreate):
+    tipo_acta = _normalize_tipo_acta(item.tipo_acta)
     servicio = (item.servicio or "").strip()
     if not servicio:
-        raise HTTPException(status_code=400, detail="Debe indicar el servicio clínico de destino")
+        raise HTTPException(
+            status_code=400,
+            detail="Debe indicar el servicio clínico de origen" if tipo_acta == "RETIRO" else "Debe indicar el servicio clínico de destino"
+        )
 
     nombre_rec = (item.nombre_receptor or "").strip()
     if not nombre_rec:
-        raise HTTPException(status_code=400, detail="Debe indicar el nombre de quien recibe el equipo")
+        raise HTTPException(
+            status_code=400,
+            detail="Debe indicar el nombre del funcionario que entrega el equipo" if tipo_acta == "RETIRO" else "Debe indicar el nombre de quien recibe el equipo"
+        )
+
+    estado_global = (item.estado_equipo or item.estado or "Operativo").strip()
+    ubicacion_global = (item.ubicacion or "").strip() or servicio
 
     # Normalizar lista de equipos (soporta múltiples equipos o equipo único)
     items_to_deliver = []
@@ -3019,28 +3581,36 @@ def create_entrega_equipo(item: EntregaEquipoCreate):
                 continue
             ser = (it.serie or "").strip()
             inv_v = (it.inventario or ser or "S/I").strip()
+            est_it = (it.estado_equipo or it.estado or estado_global).strip()
+            ubi_it = (it.ubicacion or ubicacion_global).strip()
             items_to_deliver.append({
+                "id_equipo": it.id_equipo,
                 "nombre_equipo": nom,
                 "marca": (it.marca or "").strip(),
                 "modelo": (it.modelo or "").strip(),
                 "serie": ser,
                 "inventario": inv_v,
-                "anio_fabricacion": (getattr(it, "anio_fabricacion", None) or "").strip()
+                "anio_fabricacion": (getattr(it, "anio_fabricacion", None) or "").strip(),
+                "ubicacion": ubi_it,
+                "estado_equipo": est_it
             })
     elif item.nombre_equipo and item.nombre_equipo.strip():
         ser = (item.serie or "").strip()
         inv_v = (item.inventario or ser or "S/I").strip()
         items_to_deliver.append({
+            "id_equipo": item.id_equipo,
             "nombre_equipo": item.nombre_equipo.strip().replace("geringa", "jeringa").replace("Geringa", "Jeringa"),
             "marca": (item.marca or "").strip(),
             "modelo": (item.modelo or "").strip(),
             "serie": ser,
             "inventario": inv_v,
-            "anio_fabricacion": (getattr(item, "anio_fabricacion", None) or "").strip()
+            "anio_fabricacion": (getattr(item, "anio_fabricacion", None) or "").strip(),
+            "ubicacion": ubicacion_global,
+            "estado_equipo": estado_global
         })
 
     if not items_to_deliver:
-        raise HTTPException(status_code=400, detail="Debe agregar al menos un equipo médico a entregar")
+        raise HTTPException(status_code=400, detail="Debe agregar al menos un equipo médico")
 
     if len(items_to_deliver) == 1:
         eq0 = items_to_deliver[0]
@@ -3049,6 +3619,8 @@ def create_entrega_equipo(item: EntregaEquipoCreate):
         modelo = eq0["modelo"]
         serie = eq0["serie"]
         inv = eq0["inventario"]
+        estado_global = eq0.get("estado_equipo") or estado_global
+        ubicacion_global = eq0.get("ubicacion") or ubicacion_global
     else:
         nombre_eq = f"{len(items_to_deliver)} equipos: " + ", ".join(it["nombre_equipo"] for it in items_to_deliver)
         marcas_unicas = sorted(set(it["marca"] for it in items_to_deliver if it["marca"]))
@@ -3060,30 +3632,42 @@ def create_entrega_equipo(item: EntregaEquipoCreate):
 
     usuario_ent = (item.usuario_entrega or "Técnico EEMM").strip()
     obs_txt = (item.observaciones or "").strip().replace("geringa", "jeringa").replace("Geringa", "Jeringa")
-    items_json_str = json.dumps(items_to_deliver, ensure_ascii=False)
 
     conn = get_db()
     cursor = conn.cursor()
     _ensure_entregas_equipos_table(cursor)
+    _ensure_equipo_historial_table(cursor)
 
     date_prefix = datetime.now().strftime("%Y%m%d")
-    cursor.execute("SELECT COUNT(*) FROM entregas_equipos WHERE date(fecha) = date('now', 'localtime')")
+    folio_prefix = "RET-EQ" if tipo_acta == "RETIRO" else "ENT-EQ"
+    cursor.execute(
+        "SELECT COUNT(*) FROM entregas_equipos WHERE date(fecha) = date('now', 'localtime') AND COALESCE(tipo_acta, 'ENTREGA') = ?",
+        (tipo_acta,)
+    )
     seq = (cursor.fetchone()[0] or 0) + 1
-    folio = f"ENT-EQ-{date_prefix}-{seq:04d}"
+    folio = f"{folio_prefix}-{date_prefix}-{seq:04d}"
+    while cursor.execute("SELECT 1 FROM entregas_equipos WHERE folio = ?", (folio,)).fetchone():
+        seq += 1
+        folio = f"{folio_prefix}-{date_prefix}-{seq:04d}"
 
+    items_json_str = json.dumps(items_to_deliver, ensure_ascii=False)
     cursor.execute("""
         INSERT INTO entregas_equipos (
-            folio, nombre_equipo, marca, modelo, serie, inventario,
-            servicio, nombre_receptor, usuario_entrega, firma_data, observaciones, items_json, fecha
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now', 'localtime'))
+            folio, tipo_acta, nombre_equipo, marca, modelo, serie, inventario,
+            servicio, ubicacion, estado_equipo, nombre_receptor, usuario_entrega,
+            firma_data, observaciones, items_json, fecha
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now', 'localtime'))
     """, (
         folio,
+        tipo_acta,
         nombre_eq,
         marca,
         modelo,
         serie,
         inv,
         servicio,
+        ubicacion_global,
+        estado_global,
         nombre_rec,
         usuario_ent,
         item.firma_data,
@@ -3091,11 +3675,39 @@ def create_entrega_equipo(item: EntregaEquipoCreate):
         items_json_str
     ))
     entrega_id = cursor.lastrowid
+
+    # Sincronizar estado, ubicación e historial de cada equipo en el catálogo
+    accion_txt = "Retiro de equipo desde" if tipo_acta == "RETIRO" else "Entrega de equipo a"
+    for it in items_to_deliver:
+        est_it = it.get("estado_equipo") or estado_global
+        ubi_it = it.get("ubicacion") or ubicacion_global
+        detalle_ev = f"{accion_txt} {servicio} (Ubicación: {ubi_it}, Estado: {est_it}). {obs_txt}".strip()
+        _sync_equipo_estado_y_historial(
+            cursor=cursor,
+            item_dict=it,
+            estado_nuevo=est_it,
+            ubicacion_nueva=ubi_it,
+            servicio=servicio,
+            folio=folio,
+            tipo_evento=tipo_acta,
+            usuario=usuario_ent,
+            detalle=detalle_ev,
+            referencia_tipo="entrega_equipo",
+            referencia_id=entrega_id
+        )
+
+    # Persistir id_equipo resuelto dentro de items_json
+    cursor.execute(
+        "UPDATE entregas_equipos SET items_json = ? WHERE id = ?",
+        (json.dumps(items_to_deliver, ensure_ascii=False), entrega_id)
+    )
     conn.commit()
 
     cursor.execute("""
-        SELECT id, folio, nombre_equipo, marca, modelo, serie, inventario,
-               servicio, nombre_receptor, usuario_entrega, firma_data, observaciones, items_json,
+        SELECT id, folio, COALESCE(tipo_acta, 'ENTREGA') as tipo_acta,
+               nombre_equipo, marca, modelo, serie, inventario,
+               servicio, ubicacion, estado_equipo, nombre_receptor, usuario_entrega,
+               firma_data, observaciones, items_json,
                strftime('%d/%m/%Y %H:%M', fecha) as fecha_fmt, fecha
         FROM entregas_equipos
         WHERE id = ?
@@ -3111,10 +3723,11 @@ def _query_entregas_equipos_filtered(
     fecha_fin: Optional[str] = None,
     servicio: Optional[str] = None,
     q: Optional[str] = None,
+    tipo_acta: Optional[str] = None,
     order_by: str = "id DESC",
     limit: Optional[int] = None
 ) -> List[dict]:
-    """Consulta entregas de equipos aplicando filtros comunes sin duplicar SQL."""
+    """Consulta entregas y retiros de equipos aplicando filtros comunes sin duplicar SQL."""
     clauses = []
     params: List[Any] = []
 
@@ -3130,10 +3743,19 @@ def _query_entregas_equipos_filtered(
         clauses.append("servicio = ?")
         params.append(servicio.strip())
 
+    if tipo_acta and tipo_acta.strip():
+        clauses.append("UPPER(COALESCE(tipo_acta, 'ENTREGA')) = UPPER(?)")
+        params.append(_normalize_tipo_acta(tipo_acta))
+
     if q and q.strip():
         term = f"%{q.strip()}%"
-        clauses.append("(folio LIKE ? OR nombre_equipo LIKE ? OR marca LIKE ? OR modelo LIKE ? OR serie LIKE ? OR inventario LIKE ? OR nombre_receptor LIKE ? OR usuario_entrega LIKE ? OR servicio LIKE ? OR COALESCE(items_json, '') LIKE ?)")
-        params.extend([term] * 10)
+        clauses.append("""(
+            folio LIKE ? OR nombre_equipo LIKE ? OR marca LIKE ? OR modelo LIKE ?
+            OR serie LIKE ? OR inventario LIKE ? OR nombre_receptor LIKE ?
+            OR usuario_entrega LIKE ? OR servicio LIKE ? OR COALESCE(ubicacion, '') LIKE ?
+            OR COALESCE(estado_equipo, '') LIKE ? OR COALESCE(items_json, '') LIKE ?
+        )""")
+        params.extend([term] * 12)
 
     where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     limit_sql = "LIMIT ?" if limit is not None else ""
@@ -3141,8 +3763,10 @@ def _query_entregas_equipos_filtered(
         params.append(limit)
 
     sql = f"""
-        SELECT id, folio, nombre_equipo, marca, modelo, serie, inventario,
-               servicio, nombre_receptor, usuario_entrega, firma_data, observaciones, items_json,
+        SELECT id, folio, COALESCE(tipo_acta, 'ENTREGA') as tipo_acta,
+               nombre_equipo, marca, modelo, serie, inventario,
+               servicio, ubicacion, estado_equipo, nombre_receptor, usuario_entrega,
+               firma_data, observaciones, items_json,
                strftime('%d/%m/%Y %H:%M', fecha) as fecha_fmt, fecha
         FROM entregas_equipos
         {where_sql}
@@ -3159,12 +3783,13 @@ def list_entregas_equipos(
     fecha_fin: Optional[str] = None,
     servicio: Optional[str] = None,
     q: Optional[str] = None,
+    tipo_acta: Optional[str] = None,
     limit: int = 200
 ):
     conn = get_db()
     cursor = conn.cursor()
     _ensure_entregas_equipos_table(cursor)
-    rows = _query_entregas_equipos_filtered(cursor, fecha_inicio, fecha_fin, servicio, q, "id DESC", limit)
+    rows = _query_entregas_equipos_filtered(cursor, fecha_inicio, fecha_fin, servicio, q, tipo_acta, "id DESC", limit)
     conn.close()
     return rows
 
@@ -3175,12 +3800,13 @@ def export_entregas_equipos_pdf(
     fecha_fin: Optional[str] = None,
     servicio: Optional[str] = None,
     q: Optional[str] = None,
+    tipo_acta: Optional[str] = None,
     download: bool = False
 ):
     conn = get_db()
     cursor = conn.cursor()
     _ensure_entregas_equipos_table(cursor)
-    entregas = _query_entregas_equipos_filtered(cursor, fecha_inicio, fecha_fin, servicio, q, "fecha ASC, id ASC", None)
+    entregas = _query_entregas_equipos_filtered(cursor, fecha_inicio, fecha_fin, servicio, q, tipo_acta, "fecha ASC, id ASC", None)
     conn.close()
 
     try:
@@ -3190,7 +3816,7 @@ def export_entregas_equipos_pdf(
         f_ini = fecha_inicio or "inicio"
         f_fin = fecha_fin or datetime.now().strftime("%Y-%m-%d")
         srv_slug = f"_{servicio.replace(' ', '_')}" if servicio else ""
-        filename = f"Reporte_Entregas_Equipos{srv_slug}_{f_ini}_{f_fin}.pdf"
+        filename = f"Reporte_Entregas_Retiros_Equipos{srv_slug}_{f_ini}_{f_fin}.pdf"
 
         return Response(
             content=pdf_bytes,
@@ -3202,7 +3828,7 @@ def export_entregas_equipos_pdf(
             }
         )
     except Exception as e:
-        print(f"[ERROR] Error generando PDF consolidado de entregas de equipos: {e}")
+        print(f"[ERROR] Error generando PDF consolidado de entregas/retiros de equipos: {e}")
         raise HTTPException(status_code=500, detail=f"Error al generar reporte consolidado PDF: {str(e)}")
 
 
@@ -3212,8 +3838,10 @@ def get_entrega_equipo_pdf(id: int, download: bool = False, user_id: Optional[in
     cursor = conn.cursor()
     _ensure_entregas_equipos_table(cursor)
     cursor.execute("""
-        SELECT id, folio, nombre_equipo, marca, modelo, serie, inventario,
-               servicio, nombre_receptor, usuario_entrega, firma_data, observaciones, items_json,
+        SELECT id, folio, COALESCE(tipo_acta, 'ENTREGA') as tipo_acta,
+               nombre_equipo, marca, modelo, serie, inventario,
+               servicio, ubicacion, estado_equipo, nombre_receptor, usuario_entrega,
+               firma_data, observaciones, items_json,
                strftime('%d/%m/%Y %H:%M', fecha) as fecha_fmt, fecha
         FROM entregas_equipos
         WHERE id = ?
@@ -3222,7 +3850,7 @@ def get_entrega_equipo_pdf(id: int, download: bool = False, user_id: Optional[in
 
     if not row:
         conn.close()
-        raise HTTPException(status_code=404, detail="Acta de entrega de equipo no encontrada")
+        raise HTTPException(status_code=404, detail="Acta de entrega/retiro de equipo no encontrada")
     
     record = _parse_entrega_equipo_row(dict(row))
 
@@ -3254,7 +3882,8 @@ def get_entrega_equipo_pdf(id: int, download: bool = False, user_id: Optional[in
         pdf_bytes = generate_entrega_equipo_pdf(record)
         disposition = "attachment" if download else "inline"
         folio_clean = (record.get("folio") or f"EQ_{id}").replace('/', '_')
-        filename = f"Acta_Entrega_{folio_clean}.pdf"
+        prefix_file = "Acta_Retiro" if record.get("tipo_acta") == "RETIRO" else "Acta_Entrega"
+        filename = f"{prefix_file}_{folio_clean}.pdf"
 
         return Response(
             content=pdf_bytes,
@@ -3266,7 +3895,7 @@ def get_entrega_equipo_pdf(id: int, download: bool = False, user_id: Optional[in
             }
         )
     except Exception as e:
-        print(f"[ERROR] Error generando PDF de entrega de equipo: {e}")
+        print(f"[ERROR] Error generando PDF de acta de equipo: {e}")
         raise HTTPException(status_code=500, detail=f"Error al generar el acta PDF: {str(e)}")
 
 
@@ -3280,16 +3909,20 @@ def delete_entrega_equipo(id: int):
         raise HTTPException(status_code=404, detail="Acta no encontrada")
     conn.commit()
     conn.close()
-    return {"status": "ok", "message": "Entrega de equipo eliminada correctamente"}
+    return {"status": "ok", "message": "Acta eliminada correctamente"}
 
 
 class EntregaEquipoUpdate(BaseModel):
+    tipo_acta: Optional[str] = None
     nombre_equipo: Optional[str] = None
     marca: Optional[str] = None
     modelo: Optional[str] = None
     serie: Optional[str] = None
     inventario: Optional[str] = None
     servicio: Optional[str] = None
+    ubicacion: Optional[str] = None
+    estado_equipo: Optional[str] = None
+    estado: Optional[str] = None
     nombre_receptor: Optional[str] = None
     usuario_entrega: Optional[str] = None
     observaciones: Optional[str] = None
@@ -3298,18 +3931,24 @@ class EntregaEquipoUpdate(BaseModel):
 
 @app.put("/api/entregas-equipos/{id}")
 def update_entrega_equipo(id: int, payload: EntregaEquipoUpdate):
-    """Permite actualizar los datos o corregir erratas en un acta de entrega de equipo."""
+    """Permite actualizar los datos o cambiar el estado/ubicación en un acta y sincronizarlo al historial del equipo."""
     conn = get_db()
     cursor = conn.cursor()
     _ensure_entregas_equipos_table(cursor)
-    cursor.execute("SELECT id, items_json FROM entregas_equipos WHERE id = ?", (id,))
+    _ensure_equipo_historial_table(cursor)
+    cursor.execute("SELECT * FROM entregas_equipos WHERE id = ?", (id,))
     row = cursor.fetchone()
     if not row:
         conn.close()
         raise HTTPException(status_code=404, detail="Acta no encontrada")
 
+    existing = _parse_entrega_equipo_row(dict(row))
     updates = []
     params = []
+
+    if payload.tipo_acta is not None:
+        updates.append("tipo_acta = ?")
+        params.append(_normalize_tipo_acta(payload.tipo_acta))
 
     if payload.nombre_equipo is not None:
         nom = payload.nombre_equipo.strip().replace("geringa", "jeringa").replace("Geringa", "Jeringa")
@@ -3332,44 +3971,108 @@ def update_entrega_equipo(id: int, payload: EntregaEquipoUpdate):
         updates.append("inventario = ?")
         params.append(payload.inventario.strip())
 
+    new_servicio = payload.servicio.strip() if payload.servicio is not None else existing.get("servicio")
     if payload.servicio is not None:
         updates.append("servicio = ?")
-        params.append(payload.servicio.strip())
+        params.append(new_servicio)
+
+    new_ubicacion = payload.ubicacion.strip() if payload.ubicacion is not None else existing.get("ubicacion")
+    if payload.ubicacion is not None:
+        updates.append("ubicacion = ?")
+        params.append(new_ubicacion)
+
+    raw_estado_upd = payload.estado_equipo if payload.estado_equipo is not None else payload.estado
+    new_estado = raw_estado_upd.strip() if raw_estado_upd is not None else existing.get("estado_equipo")
+    if raw_estado_upd is not None:
+        updates.append("estado_equipo = ?")
+        params.append(new_estado)
 
     if payload.nombre_receptor is not None:
         updates.append("nombre_receptor = ?")
         params.append(payload.nombre_receptor.strip())
 
+    usuario_upd = payload.usuario_entrega.strip() if payload.usuario_entrega is not None else (existing.get("usuario_entrega") or "Técnico EEMM")
     if payload.usuario_entrega is not None:
         updates.append("usuario_entrega = ?")
-        params.append(payload.usuario_entrega.strip())
+        params.append(usuario_upd)
 
     if payload.observaciones is not None:
         obs = payload.observaciones.strip().replace("geringa", "jeringa").replace("Geringa", "Jeringa")
         updates.append("observaciones = ?")
         params.append(obs)
 
+    clean_items = None
     if payload.items is not None:
         clean_items = []
         for it in payload.items:
             clean_items.append({
+                "id_equipo": it.id_equipo,
                 "nombre_equipo": (it.nombre_equipo or "").strip().replace("geringa", "jeringa").replace("Geringa", "Jeringa"),
                 "marca": (it.marca or "").strip(),
                 "modelo": (it.modelo or "").strip(),
                 "serie": (it.serie or "").strip(),
                 "inventario": (it.inventario or "").strip(),
                 "anio_fabricacion": (getattr(it, "anio_fabricacion", None) or "").strip(),
+                "ubicacion": (it.ubicacion or new_ubicacion or "").strip(),
+                "estado_equipo": (it.estado_equipo or it.estado or new_estado or "Operativo").strip(),
             })
+        updates.append("items_json = ?")
+        params.append(json.dumps(clean_items, ensure_ascii=False))
+    elif raw_estado_upd is not None or payload.ubicacion is not None or payload.servicio is not None:
+        # Propagar cambio de estado / ubicación del acta a sus ítems si no se reenvió items
+        clean_items = []
+        for it in (existing.get("items") or []):
+            it_copy = dict(it)
+            if raw_estado_upd is not None:
+                it_copy["estado_equipo"] = new_estado
+            if payload.ubicacion is not None:
+                it_copy["ubicacion"] = new_ubicacion
+            elif payload.servicio is not None and not it_copy.get("ubicacion"):
+                it_copy["ubicacion"] = new_servicio
+            clean_items.append(it_copy)
         updates.append("items_json = ?")
         params.append(json.dumps(clean_items, ensure_ascii=False))
 
     if updates:
         params.append(id)
         cursor.execute(f"UPDATE entregas_equipos SET {', '.join(updates)} WHERE id = ?", params)
+
+        # Si cambió el estado, ubicación o servicio en el acta, sincronizar al equipo y registrar en equipo_historial
+        estado_cambio = raw_estado_upd is not None and (new_estado != existing.get("estado_equipo"))
+        ubic_cambio = (payload.ubicacion is not None and new_ubicacion != existing.get("ubicacion")) or (payload.servicio is not None and new_servicio != existing.get("servicio"))
+        if estado_cambio or ubic_cambio or payload.items is not None:
+            folio_acta = existing.get("folio") or f"ACTA-{id}"
+            items_to_sync = clean_items if clean_items is not None else (existing.get("items") or [])
+            for it in items_to_sync:
+                est_it = it.get("estado_equipo") or new_estado
+                ubi_it = it.get("ubicacion") or new_ubicacion or new_servicio
+                _sync_equipo_estado_y_historial(
+                    cursor=cursor,
+                    item_dict=it,
+                    estado_nuevo=est_it,
+                    ubicacion_nueva=ubi_it,
+                    servicio=new_servicio,
+                    folio=folio_acta,
+                    tipo_evento="CAMBIO_ESTADO_ACTA",
+                    usuario=usuario_upd,
+                    detalle=f"Actualización en acta {folio_acta}: Estado '{est_it}', Ubicación '{ubi_it}'.",
+                    referencia_tipo="entrega_equipo",
+                    referencia_id=id
+                )
         conn.commit()
 
+    cursor.execute("""
+        SELECT id, folio, COALESCE(tipo_acta, 'ENTREGA') as tipo_acta,
+               nombre_equipo, marca, modelo, serie, inventario,
+               servicio, ubicacion, estado_equipo, nombre_receptor, usuario_entrega,
+               firma_data, observaciones, items_json,
+               strftime('%d/%m/%Y %H:%M', fecha) as fecha_fmt, fecha
+        FROM entregas_equipos
+        WHERE id = ?
+    """, (id,))
+    updated_row = _parse_entrega_equipo_row(dict(cursor.fetchone()))
     conn.close()
-    return {"status": "ok", "message": "Acta actualizada correctamente"}
+    return {"status": "ok", "message": "Acta actualizada correctamente", "acta": updated_row}
 
 
 @app.api_route("/api/entregas-equipos/fix-typos", methods=["GET", "POST"])

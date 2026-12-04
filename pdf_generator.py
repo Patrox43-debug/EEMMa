@@ -1446,10 +1446,12 @@ def generate_entrega_equipo_pdf(record: dict) -> bytes:
     ]
 
     folio = record.get("folio") or f"ENT-EQ-{record.get('id', '0001')}"
+    tipo_acta = (record.get("tipo_acta") or ("RETIRO" if str(folio).upper().startswith("RET-") else "ENTREGA")).upper()
+    is_retiro = (tipo_acta == "RETIRO")
     fecha_larga = _format_fecha_acta_es(record.get("fecha") or record.get("fecha_fmt"))
 
     col_der = [
-        Paragraph("ACTA DE ENTREGA", meta_title),
+        Paragraph("ACTA DE RETIRO" if is_retiro else "ACTA DE ENTREGA", meta_title),
         Spacer(1, 2),
         Paragraph(f"<b>Folio:</b> {folio}", meta_sub)
     ]
@@ -1466,16 +1468,21 @@ def generate_entrega_equipo_pdf(record: dict) -> bytes:
     story.append(HRFlowable(width="100%", thickness=1.0, color=colors.HexColor('#000000'), spaceBefore=5, spaceAfter=8))
 
     # 2. TÍTULO DEL DOCUMENTO
-    story.append(Paragraph("ACTA ENTREGA EQUIPOS MÉDICOS", acta_header_title))
+    story.append(Paragraph("ACTA RETIRO EQUIPOS MÉDICOS" if is_retiro else "ACTA ENTREGA EQUIPOS MÉDICOS", acta_header_title))
     story.append(Spacer(1, 6))
 
     # 3. TEXTO INTRODUCTORIO
-    intro_text = f"Con fecha <b>{fecha_larga}</b>, se hace entrega del equipamiento indicado, al servicio:"
+    if is_retiro:
+        intro_text = f"Con fecha <b>{fecha_larga}</b>, se realiza el retiro del equipamiento indicado desde el servicio:"
+    else:
+        intro_text = f"Con fecha <b>{fecha_larga}</b>, se hace entrega del equipamiento indicado, al servicio:"
     story.append(Paragraph(intro_text, intro_style))
     story.append(Spacer(1, 6))
 
-    # 4. TABLA DE EQUIPOS MÉDICOS ENTREGADOS (7 COLUMNAS + FILA SERVICIO CLÍNICO)
+    # 4. TABLA DE EQUIPOS MÉDICOS (7 COLUMNAS + FILAS SERVICIO, UBICACIÓN Y ESTADO)
     servicio_rec = record.get("servicio") or "No asignado"
+    ubicacion_rec = (record.get("ubicacion") or "").strip() or servicio_rec
+    estado_rec = (record.get("estado_equipo") or record.get("estado") or "Operativo").strip()
 
     raw_items = record.get("items") or []
     if not raw_items and record.get("nombre_equipo"):
@@ -1485,7 +1492,9 @@ def generate_entrega_equipo_pdf(record: dict) -> bytes:
             "modelo": record.get("modelo") or "",
             "serie": record.get("serie") or "",
             "inventario": record.get("inventario") or "S/I",
-            "anio_fabricacion": record.get("anio_fabricacion") or ""
+            "anio_fabricacion": record.get("anio_fabricacion") or "",
+            "ubicacion": ubicacion_rec,
+            "estado_equipo": estado_rec
         }]
 
     # ColWidths suma 540 pt: 22 + 120 + 68 + 68 + 92 + 76 + 94 = 540 pt
@@ -1498,6 +1507,16 @@ def generate_entrega_equipo_pdf(record: dict) -> bytes:
         "", "", ""
     ]
 
+    row_ubi_est = [
+        Paragraph("UBICACIÓN:", cell_lbl_srv),
+        "",
+        Paragraph(f"<b>{ubicacion_rec.upper()}</b>", cell_val),
+        "",
+        Paragraph("ESTADO:", cell_lbl_srv),
+        Paragraph(f"<b>{estado_rec.upper()}</b>", cell_val_srv),
+        ""
+    ]
+
     row_hdr = [
         Paragraph("<b>N°</b>", hdr_table),
         Paragraph("<b>EQUIPO</b>", hdr_table_left),
@@ -1508,7 +1527,7 @@ def generate_entrega_equipo_pdf(record: dict) -> bytes:
         Paragraph("<b>INVENTARIO</b>", hdr_table),
     ]
 
-    eq_table_data = [row_srv, row_hdr]
+    eq_table_data = [row_srv, row_ubi_est, row_hdr]
 
     for idx, it in enumerate(raw_items, 1):
         nom_i = (it.get("nombre_equipo") or "No especificado").replace("geringa", "jeringa").replace("Geringa", "Jeringa")
@@ -1517,9 +1536,19 @@ def generate_entrega_equipo_pdf(record: dict) -> bytes:
         ser_i = it.get("serie") or "-"
         anio_i = it.get("anio_fabricacion") or record.get("anio_fabricacion") or "-"
         inv_i = it.get("inventario") or "-"
+        est_i = (it.get("estado_equipo") or it.get("estado") or "").strip()
+        ubi_i = (it.get("ubicacion") or "").strip()
+
+        sub_meta = []
+        if est_i and (len(raw_items) > 1 or est_i.lower() != estado_rec.lower()):
+            sub_meta.append(f"Estado: {est_i}")
+        if ubi_i and (len(raw_items) > 1 or ubi_i.lower() != ubicacion_rec.lower()):
+            sub_meta.append(f"Ubic.: {ubi_i}")
+        nom_html = f"<b>{nom_i}</b>" + (f"<br/><font size=6.5>{' · '.join(sub_meta)}</font>" if sub_meta else "")
+
         eq_table_data.append([
             Paragraph(f"<b>{idx}</b>", cell_center),
-            Paragraph(f"<b>{nom_i}</b>", cell_val_bold),
+            Paragraph(nom_html, cell_val_bold),
             Paragraph(mar_i, cell_center),
             Paragraph(mod_i, cell_center),
             Paragraph(f"<b>{ser_i}</b>", cell_code),
@@ -1543,34 +1572,37 @@ def generate_entrega_equipo_pdf(record: dict) -> bytes:
     eq_table_style = [
         ('SPAN', (0, 0), (2, 0)),
         ('SPAN', (3, 0), (6, 0)),
-        ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#f2f2f2')),
-        ('VALIGN', (0, 0), (-1, 0), 'MIDDLE'),
-        ('TOPPADDING', (0, 0), (-1, 0), 5),
-        ('BOTTOMPADDING', (0, 0), (-1, 0), 5),
-        ('LEFTPADDING', (0, 0), (-1, 0), 6),
-        ('RIGHTPADDING', (0, 0), (-1, 0), 6),
+        ('SPAN', (0, 1), (1, 1)),
+        ('SPAN', (2, 1), (3, 1)),
+        ('SPAN', (5, 1), (6, 1)),
+        ('BACKGROUND', (0, 0), (-1, 1), colors.HexColor('#f2f2f2')),
+        ('VALIGN', (0, 0), (-1, 1), 'MIDDLE'),
+        ('TOPPADDING', (0, 0), (-1, 1), 4),
+        ('BOTTOMPADDING', (0, 0), (-1, 1), 4),
+        ('LEFTPADDING', (0, 0), (-1, 1), 6),
+        ('RIGHTPADDING', (0, 0), (-1, 1), 6),
 
-        ('BACKGROUND', (0, 1), (-1, 1), colors.HexColor('#f2f2f2')),
-        ('VALIGN', (0, 1), (-1, 1), 'MIDDLE'),
-        ('ALIGN', (0, 1), (-1, 1), 'CENTER'),
-        ('TOPPADDING', (0, 1), (-1, 1), 5),
-        ('BOTTOMPADDING', (0, 1), (-1, 1), 5),
-        ('LEFTPADDING', (0, 1), (-1, 1), 3),
-        ('RIGHTPADDING', (0, 1), (-1, 1), 3),
+        ('BACKGROUND', (0, 2), (-1, 2), colors.HexColor('#f2f2f2')),
+        ('VALIGN', (0, 2), (-1, 2), 'MIDDLE'),
+        ('ALIGN', (0, 2), (-1, 2), 'CENTER'),
+        ('TOPPADDING', (0, 2), (-1, 2), 5),
+        ('BOTTOMPADDING', (0, 2), (-1, 2), 5),
+        ('LEFTPADDING', (0, 2), (-1, 2), 3),
+        ('RIGHTPADDING', (0, 2), (-1, 2), 3),
 
         ('BOX', (0, 0), (-1, -1), 0.75, colors.HexColor('#000000')),
         ('INNERGRID', (0, 0), (-1, -1), 0.5, colors.HexColor('#000000')),
-        ('VALIGN', (0, 2), (-1, -1), 'MIDDLE'),
-        ('TOPPADDING', (0, 2), (-1, -1), 5),
-        ('BOTTOMPADDING', (0, 2), (-1, -1), 5),
-        ('LEFTPADDING', (0, 2), (-1, -1), 4),
-        ('RIGHTPADDING', (0, 2), (-1, -1), 4),
+        ('VALIGN', (0, 3), (-1, -1), 'MIDDLE'),
+        ('TOPPADDING', (0, 3), (-1, -1), 5),
+        ('BOTTOMPADDING', (0, 3), (-1, -1), 5),
+        ('LEFTPADDING', (0, 3), (-1, -1), 4),
+        ('RIGHTPADDING', (0, 3), (-1, -1), 4),
     ]
 
-    for r_i in range(2, len(eq_table_data)):
+    for r_i in range(3, len(eq_table_data)):
         eq_table_style.append(('BACKGROUND', (0, r_i), (-1, r_i), colors.HexColor('#ffffff')))
 
-    eq_table = Table(eq_table_data, colWidths=col_widths, repeatRows=2)
+    eq_table = Table(eq_table_data, colWidths=col_widths, repeatRows=3)
     eq_table.setStyle(TableStyle(eq_table_style))
     story.append(eq_table)
     story.append(Spacer(1, 10))
@@ -1580,7 +1612,12 @@ def generate_entrega_equipo_pdf(record: dict) -> bytes:
     story.append(Spacer(1, 3))
 
     obs = record.get("observaciones") or ""
-    obs_txt = obs.strip() if obs and obs.strip() else "Equipo entregado en condiciones óptimas de operatividad técnica, limpio y verificado por la Unidad de Equipos Médicos para su puesta en marcha en el servicio clínico."
+    default_obs = (
+        f"Equipo retirado desde el servicio clínico en estado '{estado_rec}' (Ubicación registrada: {ubicacion_rec}) por la Unidad de Equipos Médicos."
+        if is_retiro
+        else f"Equipo entregado en estado '{estado_rec}' (Ubicación: {ubicacion_rec}) y verificado por la Unidad de Equipos Médicos."
+    )
+    obs_txt = obs.strip() if obs and obs.strip() else default_obs
 
     obs_table = Table([[Paragraph(obs_txt, cell_val)]], colWidths=[540])
     obs_table.setStyle(TableStyle([
@@ -1605,6 +1642,9 @@ def generate_entrega_equipo_pdf(record: dict) -> bytes:
     firma_ruta = record.get("firma_data") or record.get("firma")
     sig_img = get_scaled_image(firma_ruta, max_width=180, max_height=50)
 
+    rec_label_firma = "Firma Digital Entrega (Servicio)" if is_retiro else "Firma Digital Receptor"
+    rec_label_manual = "Firma y Timbre Quien Entrega" if is_retiro else "Firma y Timbre Receptor"
+
     if sig_img:
         rec_firma_cell = [
             Table([[sig_img]], colWidths=[200], style=[
@@ -1617,14 +1657,14 @@ def generate_entrega_equipo_pdf(record: dict) -> bytes:
             ]),
             Paragraph("___________________________________", cell_txt_center),
             Paragraph(f"<font size=7.5 color='#000000'><b>{nombre_rec}</b></font>", cell_txt_center),
-            Paragraph("<font size=6.5 color='#000000'>Firma Digital Receptor</font>", cell_txt_center)
+            Paragraph(f"<font size=6.5 color='#000000'>{rec_label_firma}</font>", cell_txt_center)
         ]
     else:
         rec_firma_cell = [
             Spacer(1, 28),
             Paragraph("___________________________________", cell_txt_center),
             Paragraph(f"<font size=7.5 color='#000000'><b>{nombre_rec}</b></font>", cell_txt_center),
-            Paragraph("<font size=6.5 color='#000000'>Firma y Timbre Receptor</font>", cell_txt_center)
+            Paragraph(f"<font size=6.5 color='#000000'>{rec_label_manual}</font>", cell_txt_center)
         ]
 
     firma_tecnico_ruta = record.get("firma_tecnico") or record.get("firma_usuario")
@@ -1806,7 +1846,7 @@ def generate_entregas_equipos_consolidado_pdf(entregas: list, fecha_inicio: str 
     col_centro = [
         Paragraph("HOSPITAL CLAUDIO VICUÑA", title_style),
         Paragraph("SUBDIRECCIÓN DE OPERACIONES · UNIDAD DE EQUIPOS MÉDICOS", subtitle_style),
-        Paragraph("Historial Oficial de Entregas y Asignaciones de Equipamiento Médico", tag_style)
+        Paragraph("Historial Oficial de Entregas y Retiros de Equipamiento Médico", tag_style)
     ]
 
     now_str = datetime.now().strftime("%d/%m/%Y %H:%M")
@@ -1819,11 +1859,11 @@ def generate_entregas_equipos_consolidado_pdf(entregas: list, fecha_inicio: str 
         rango_texto = f"Hasta {fecha_fin}"
 
     col_der = [
-        Paragraph("HISTORIAL DE ENTREGAS", meta_title),
+        Paragraph("ENTREGAS Y RETIROS", meta_title),
         Spacer(1, 1),
         Paragraph(f"<b>Período:</b> {rango_texto}", meta_sub),
         Paragraph(f"<b>Emisión:</b> {now_str}", meta_sub),
-        Paragraph(f"<b>Total Equipos:</b> {len(entregas)}", meta_sub)
+        Paragraph(f"<b>Total Actas:</b> {len(entregas)}", meta_sub)
     ]
 
     header_table = Table([[col_izq, col_centro, col_der]], colWidths=[100, 260, 180])
@@ -1840,16 +1880,18 @@ def generate_entregas_equipos_consolidado_pdf(entregas: list, fecha_inicio: str 
     # 2. TARJETAS DE RESUMEN EJECUTIVO
     servicios_unicos = len(set(e.get("servicio") for e in entregas if e.get("servicio")))
     total_equipos_entregados = sum(len(e.get("items") or []) or 1 for e in entregas)
+    cnt_retiros = sum(1 for e in entregas if (e.get("tipo_acta") or "").upper() == "RETIRO" or str(e.get("folio") or "").upper().startswith("RET-"))
+    cnt_entregas = len(entregas) - cnt_retiros
 
     summary_data = [
         [
-            Paragraph("TOTAL ENTREGAS", tag_style),
-            Paragraph("EQUIPOS ENTREGADOS", tag_style),
-            Paragraph("SERVICIOS BENEFICIADOS", tag_style),
+            Paragraph("TOTAL ACTAS", tag_style),
+            Paragraph("EQUIPOS MOVILIZADOS", tag_style),
+            Paragraph("SERVICIOS INVOLUCRADOS", tag_style),
             Paragraph("ESTADO REGISTRO", tag_style)
         ],
         [
-            Paragraph(f"<b>{len(entregas)}</b> actas", cell_txt_bold),
+            Paragraph(f"<b>{cnt_entregas}</b> entregas / <b>{cnt_retiros}</b> retiros", cell_txt_bold),
             Paragraph(f"<b>{total_equipos_entregados}</b> equipos", cell_txt_bold),
             Paragraph(f"<b>{servicios_unicos}</b> áreas / servicios", cell_txt_bold),
             Paragraph("<b>Conformes y Firmadas</b>", cell_txt_bold)
@@ -1894,16 +1936,23 @@ def generate_entregas_equipos_consolidado_pdf(entregas: list, fecha_inicio: str 
         for idx, e in enumerate(entregas, 1):
             fecha_e = str(e.get("fecha_fmt") or e.get("fecha") or "")
             folio_e = str(e.get("folio") or f"ENT-EQ-{e.get('id', idx)}")
+            tipo_e = (e.get("tipo_acta") or ("RETIRO" if folio_e.upper().startswith("RET-") else "ENTREGA")).upper()
+            est_e = str(e.get("estado_equipo") or e.get("estado") or "Operativo")
+            ubi_e = str(e.get("ubicacion") or e.get("servicio") or "")
             rec_e = str(e.get("nombre_receptor") or "")
             tec_e = str(e.get("usuario_entrega") or "Técnico EEMM")
             serv_e = str(e.get("servicio") or "")
             obs_e = str(e.get("observaciones") or "").strip()
 
             c_folio_fecha = [
-                Paragraph(f"<b>{folio_e}</b>", cell_txt_bold),
+                Paragraph(f"<b>{tipo_e}: {folio_e}</b>", cell_txt_bold),
                 Paragraph(f"<font color='#64748b'>{fecha_e}</font>", tag_style)
             ]
-            c_serv = Paragraph(f"<b>{serv_e}</b>", cell_txt)
+            c_serv = [
+                Paragraph(f"<b>{serv_e}</b>", cell_txt),
+                Paragraph(f"<font color='#475569'>Ubic.: {ubi_e}</font>", tag_style),
+                Paragraph(f"<font color='#0f172a'><b>Estado:</b> {est_e}</font>", tag_style)
+            ]
 
             items_eq = e.get("items") or []
             if len(items_eq) > 1:

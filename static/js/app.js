@@ -303,6 +303,7 @@ const app = {
         this.closeUserDropdown();
         this.closeChangePasswordModal();
         this.closeNewEquipmentModal();
+        this.closeActaEstadoModal();
       }
     });
 
@@ -313,10 +314,10 @@ const app = {
       try {
         this.currentAppVersion = window.AndroidBridge.getAppVersionName();
       } catch (e) {
-        this.currentAppVersion = "1.12.10";
+        this.currentAppVersion = "1.12.11";
       }
     } else {
-      this.currentAppVersion = "1.12.10";
+      this.currentAppVersion = "1.12.11";
     }
 
     setTimeout(() => {
@@ -3577,6 +3578,9 @@ const app = {
                     <span class="badge ${badgeCls}">${this.escapeHtml(estadoTxt)}</span>
                   </div>
                   <div style="display: flex; gap: 0.4rem; flex-wrap: wrap;">
+                    <button type="button" id="btn-eq-hist-${idEq}" class="btn btn-outline btn-sm" onclick="app.toggleEquipoHistorialDrawer(${idEq}, 'catalogo', event)" title="Ver historial de estados, ubicaciones y documentos relacionados">
+                      📜 Historial y Documentos
+                    </button>
                     <button type="button" class="btn btn-outline btn-sm" onclick="app.openEditEquipmentModal(${idEq})">
                       ✏️ Editar Datos
                     </button>
@@ -3589,6 +3593,7 @@ const app = {
                   </div>
                 </div>
                 ${this._renderEquipoFichaListHTML(eq)}
+                <div id="equipo-historial-drawer-catalogo-${idEq}" class="equipo-historial-drawer" style="display: none;"></div>
               </div>
             </td>
           `;
@@ -3617,6 +3622,9 @@ const app = {
                 ${eq.ubicacion ? `<span class="badge badge-ingeniero">📍 ${this.escapeHtml(eq.ubicacion)}</span>` : ""}
               </div>
               <div style="display: flex; gap: 0.4rem; flex-wrap: wrap;">
+                <button type="button" id="btn-eq-hist-listado-${idEq}" class="btn btn-outline btn-sm" onclick="app.toggleEquipoHistorialDrawer(${idEq}, 'listado', event)">
+                  📜 Historial y Documentos
+                </button>
                 <button type="button" class="btn btn-outline btn-sm" onclick="app.openEditEquipmentModal(${idEq})">
                   ✏️ Editar Datos
                 </button>
@@ -3626,6 +3634,7 @@ const app = {
               </div>
             </div>
             ${this._renderEquipoFichaListHTML(eq)}
+            <div id="equipo-historial-drawer-listado-${idEq}" class="equipo-historial-drawer" style="display: none;"></div>
           `;
           listadoCont.appendChild(card);
         });
@@ -3633,6 +3642,133 @@ const app = {
     }
 
     this.syncExpandAllEquiposLabel();
+  },
+
+  async toggleEquipoHistorialDrawer(idEquipo, mode = "catalogo", evt = null) {
+    if (evt) evt.stopPropagation();
+    const drawerId = `equipo-historial-drawer-${mode}-${idEquipo}`;
+    const drawer = document.getElementById(drawerId);
+    if (!drawer) return;
+
+    const btnId = mode === "listado" ? `btn-eq-hist-listado-${idEquipo}` : `btn-eq-hist-${idEquipo}`;
+    const btn = document.getElementById(btnId);
+
+    if (drawer.style.display === "block") {
+      drawer.style.display = "none";
+      if (btn) {
+        btn.classList.remove("btn-primary");
+        btn.classList.add("btn-outline");
+      }
+      return;
+    }
+
+    drawer.style.display = "block";
+    if (btn) {
+      btn.classList.remove("btn-outline");
+      btn.classList.add("btn-primary");
+    }
+
+    drawer.innerHTML = `
+      <div style="padding: 1rem; text-align: center; color: var(--text-tertiary); font-size: 0.82rem;">
+        <span class="spinner-border spinner-border-sm" style="width:14px;height:14px;border-width:2px;"></span>
+        Cargando historial del equipo y documentos relacionados...
+      </div>
+    `;
+
+    try {
+      const res = await fetch(`/api/equipos/${idEquipo}/historial`);
+      if (!res.ok) throw new Error("No se pudo cargar el historial del equipo");
+      const data = await res.json();
+      const historial = Array.isArray(data.historial) ? data.historial : [];
+      const documentos = Array.isArray(data.documentos) ? data.documentos : [];
+
+      const docsHtml = documentos.length === 0
+        ? `<div style="font-size: 0.8rem; color: var(--text-tertiary); padding: 0.5rem 0;">No hay documentos PDF registrados para este equipo aún.</div>`
+        : documentos.map((doc) => {
+            const isRetiro = doc.tipo === "ACTA_RETIRO";
+            const badgeStyle = isRetiro
+              ? "background: rgba(245, 158, 11, 0.14); color: #d97706;"
+              : doc.tipo === "ACTA_ENTREGA"
+                ? "background: rgba(14, 165, 233, 0.14); color: #0284c7;"
+                : "background: rgba(16, 185, 129, 0.14); color: #059669;";
+            const pdfHref = `${doc.pdf_url}${doc.pdf_url.includes("?") ? "&" : "?"}download=true`;
+            return `
+              <div class="equipo-doc-item" style="display: flex; justify-content: space-between; align-items: center; gap: 0.65rem; flex-wrap: wrap;">
+                <div style="min-width: 0; flex: 1;">
+                  <div style="display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap;">
+                    <span class="badge" style="${badgeStyle} font-weight: 700; font-size: 0.68rem;">${this.escapeHtml(doc.etiqueta || doc.tipo)}</span>
+                    <strong style="font-size: 0.82rem; color: var(--text-primary);">${this.escapeHtml(doc.folio || "")}</strong>
+                    <span style="font-size: 0.72rem; color: var(--text-tertiary);">${this.escapeHtml(doc.fecha_fmt || doc.fecha || "")}</span>
+                  </div>
+                  <div style="font-size: 0.75rem; color: var(--text-secondary); margin-top: 3px;">
+                    ${this.escapeHtml(doc.subtitulo || "")}
+                  </div>
+                </div>
+                <button type="button" class="btn btn-outline btn-xs" onclick="app.handlePdfDownloadOrView('${this.escapeHtml(pdfHref)}', '${this.escapeHtml(doc.download_filename || 'Documento_EEMM.pdf')}')" style="display: inline-flex; align-items: center; gap: 4px; font-weight: 600; flex-shrink: 0;">
+                  📄 Ver PDF
+                </button>
+              </div>
+            `;
+          }).join("");
+
+      const histHtml = historial.length === 0
+        ? `<div style="font-size: 0.8rem; color: var(--text-tertiary); padding: 0.5rem 0;">Sin movimientos ni cambios de estado registrados en el historial.</div>`
+        : historial.map((h) => {
+            const tipoMap = {
+              "ENTREGA": { label: "Entrega", color: "#0284c7", bg: "rgba(14, 165, 233, 0.14)" },
+              "RETIRO": { label: "Retiro", color: "#d97706", bg: "rgba(245, 158, 11, 0.15)" },
+              "CAMBIO_ESTADO_ACTA": { label: "Cambio en Acta", color: "#7c3aed", bg: "rgba(124, 58, 237, 0.14)" },
+              "ACTUALIZACION_FICHA": { label: "Edición Ficha", color: "#475569", bg: "rgba(100, 116, 139, 0.15)" },
+              "CHEQUEO_PREVENTIVO": { label: "Chequeo", color: "#059669", bg: "rgba(16, 185, 129, 0.14)" },
+              "REVISION_SERVICIO": { label: "Rev. Servicio", color: "#0891b2", bg: "rgba(8, 145, 178, 0.14)" },
+              "REPARACION": { label: "Reparación", color: "#dc2626", bg: "rgba(220, 38, 38, 0.12)" }
+            };
+            const meta = tipoMap[h.tipo] || { label: h.tipo || "Evento", color: "#0284c7", bg: "rgba(14, 165, 233, 0.12)" };
+            const cambioEstado = h.estado_nuevo
+              ? `<span style="font-size: 0.74rem; font-weight: 700;">Estado: ${h.estado_anterior && h.estado_anterior !== h.estado_nuevo ? `${this.escapeHtml(h.estado_anterior)} → ` : ""}<span class="badge ${this.getEstadoBadgeClass(h.estado_nuevo)}">${this.escapeHtml(h.estado_nuevo)}</span></span>`
+              : "";
+            const cambioUbi = h.ubicacion_nueva
+              ? `<span style="font-size: 0.74rem; color: var(--text-secondary);">Ubicación: <strong>${this.escapeHtml(h.ubicacion_nueva)}</strong></span>`
+              : "";
+
+            return `
+              <div class="equipo-hist-item">
+                <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.4rem; flex-wrap: wrap;">
+                  <div style="display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap;">
+                    <span class="badge" style="background: ${meta.bg}; color: ${meta.color}; font-weight: 700; font-size: 0.68rem;">${this.escapeHtml(meta.label)}</span>
+                    ${h.folio ? `<code style="font-size: 0.72rem;">${this.escapeHtml(h.folio)}</code>` : ""}
+                  </div>
+                  <span style="font-size: 0.72rem; color: var(--text-tertiary);">${this.escapeHtml(h.fecha_fmt || h.fecha || "")}</span>
+                </div>
+                ${(cambioEstado || cambioUbi) ? `<div style="display: flex; gap: 0.65rem; flex-wrap: wrap; align-items: center; margin-top: 4px;">${cambioEstado} ${cambioUbi}</div>` : ""}
+                ${h.detalle ? `<div style="font-size: 0.76rem; color: var(--text-primary); margin-top: 4px; line-height: 1.35;">${this.escapeHtml(h.detalle)}</div>` : ""}
+                <div style="font-size: 0.7rem; color: var(--text-tertiary); margin-top: 3px;">
+                  Registrado por: <strong>${this.escapeHtml(h.usuario || "Unidad EEMM")}</strong>
+                  ${h.pdf_url ? ` · <a href="#" onclick="event.preventDefault(); app.handlePdfDownloadOrView('${this.escapeHtml(h.pdf_url)}?download=true', '${this.escapeHtml((h.folio || 'Doc') + '.pdf')}');" style="color: var(--primary); font-weight: 600;">Abrir PDF</a>` : ""}
+                </div>
+              </div>
+            `;
+          }).join("");
+
+      drawer.innerHTML = `
+        <div class="equipo-historial-grid">
+          <div class="equipo-historial-box">
+            <div class="equipo-historial-box-title">
+              <span>📄 Documentos Relacionados (${documentos.length})</span>
+            </div>
+            <div style="max-height: 290px; overflow-y: auto;">${docsHtml}</div>
+          </div>
+          <div class="equipo-historial-box">
+            <div class="equipo-historial-box-title">
+              <span>📜 Historial de Estados y Movimientos (${historial.length})</span>
+            </div>
+            <div style="max-height: 290px; overflow-y: auto;">${histHtml}</div>
+          </div>
+        </div>
+      `;
+    } catch (err) {
+      drawer.innerHTML = `<div style="padding: 0.85rem; color: var(--danger); font-size: 0.82rem;">Error cargando historial: ${this.escapeHtml(err.message || "Error del servidor")}</div>`;
+    }
   },
 
   searchCatalogDebounced() {
@@ -6959,36 +7095,134 @@ const app = {
   },
 
   /* ==========================================================================
-     MÓDULO OFICIAL DE ENTREGA DE EQUIPOS MÉDICOS (FORMULARIO, FIRMA, PDF E HISTORIAL)
+     MÓDULO OFICIAL DE ENTREGA Y RETIRO DE EQUIPOS MÉDICOS
      ========================================================================== */
+  entregaEquipoMode: "ENTREGA",
+  selectedEntregaEquipoId: null,
+
   switchEntregaEquiposSubTab(subTab) {
     const vNueva = document.getElementById("entrega-equipos-subview-nueva");
     const vHist = document.getElementById("entrega-equipos-subview-historial");
     const btnNueva = document.getElementById("btn-tab-nueva-entrega-eq");
+    const btnRetiro = document.getElementById("btn-tab-nuevo-retiro-eq");
     const btnHist = document.getElementById("btn-tab-historial-entregas-eq");
 
-    if (subTab === "nueva") {
+    if (subTab === "nueva" || subTab === "retiro") {
+      const isRetiro = subTab === "retiro";
+      this.entregaEquipoMode = isRetiro ? "RETIRO" : "ENTREGA";
+      const tipoInput = document.getElementById("entrega-eq-tipo-acta");
+      if (tipoInput) tipoInput.value = this.entregaEquipoMode;
+
       if (vNueva) vNueva.style.display = "block";
       if (vHist) vHist.style.display = "none";
-      if (btnNueva) {
-        btnNueva.className = "btn btn-primary btn-sm";
+
+      if (btnNueva) btnNueva.className = isRetiro ? "btn btn-outline btn-sm" : "btn btn-primary btn-sm";
+      if (btnRetiro) {
+        btnRetiro.className = isRetiro ? "btn btn-primary btn-sm" : "btn btn-outline btn-sm";
+        btnRetiro.style.background = isRetiro ? "#d97706" : "";
+        btnRetiro.style.borderColor = isRetiro ? "#d97706" : "";
       }
-      if (btnHist) {
-        btnHist.className = "btn btn-outline btn-sm";
-      }
+      if (btnHist) btnHist.className = "btn btn-outline btn-sm";
+
+      this._applyEntregaRetiroFormMode(isRetiro);
+
       if (this.entregaEquipoSignaturePad) {
         setTimeout(() => this.entregaEquipoSignaturePad.initCanvas(), 100);
       }
     } else {
       if (vNueva) vNueva.style.display = "none";
       if (vHist) vHist.style.display = "block";
-      if (btnNueva) {
-        btnNueva.className = "btn btn-outline btn-sm";
+      if (btnNueva) btnNueva.className = "btn btn-outline btn-sm";
+      if (btnRetiro) {
+        btnRetiro.className = "btn btn-outline btn-sm";
+        btnRetiro.style.background = "";
+        btnRetiro.style.borderColor = "";
       }
-      if (btnHist) {
-        btnHist.className = "btn btn-primary btn-sm";
-      }
+      if (btnHist) btnHist.className = "btn btn-primary btn-sm";
       this.loadHistorialEntregasEquipos();
+    }
+  },
+
+  _applyEntregaRetiroFormMode(isRetiro) {
+    const titleEl = document.getElementById("entrega-eq-form-title");
+    const subEl = document.getElementById("entrega-eq-form-subtitle");
+    const badgeEl = document.getElementById("entrega-eq-mode-badge");
+    const basketEl = document.getElementById("entrega-eq-basket-label");
+    const srvLabel = document.getElementById("entrega-eq-servicio-label");
+    const recLabel = document.getElementById("entrega-eq-receptor-label");
+    const obsLabel = document.getElementById("entrega-eq-obs-label");
+    const obsInput = document.getElementById("entrega-eq-observaciones");
+    const firmaLabel = document.getElementById("entrega-eq-firma-label");
+    const firmaSub = document.getElementById("entrega-eq-firma-sub");
+    const submitBtn = document.getElementById("btn-submit-entrega-equipo");
+    const btnAddList = document.getElementById("btn-add-equipo-lista");
+
+    if (isRetiro) {
+      if (titleEl) titleEl.innerHTML = `<span>🔧</span> Formulario de Retiro de Equipo Médico`;
+      if (subEl) subEl.textContent = "Registra el retiro de equipamiento desde un servicio clínico con ubicación actual, estado operativo y firma de conformidad.";
+      if (badgeEl) {
+        badgeEl.textContent = "ACTA DE RETIRO";
+        badgeEl.style.background = "rgba(245, 158, 11, 0.16)";
+        badgeEl.style.color = "#b45309";
+      }
+      if (basketEl) basketEl.innerHTML = `🔧 Equipos en este Retiro (<span id="entrega-equipos-items-count">${this.entregaEquiposCart.length}</span>)`;
+      if (srvLabel) srvLabel.textContent = "Servicio Clínico de Origen:";
+      if (recLabel) recLabel.textContent = "Nombre de Quien Entrega (Servicio):";
+      if (obsLabel) obsLabel.textContent = "Motivo del Retiro / Estado Técnico:";
+      if (obsInput) obsInput.placeholder = "Ej: Equipo retirado a taller EEMM por falla en batería / mantención preventiva.";
+      if (firmaLabel) firmaLabel.textContent = "Firma de Entrega / Conformidad de Retiro:";
+      if (firmaSub) firmaSub.textContent = "(Firma de quien entrega el equipo en el servicio)";
+      if (btnAddList) {
+        btnAddList.style.background = "#d97706";
+        btnAddList.style.borderColor = "#d97706";
+      }
+      if (submitBtn) {
+        submitBtn.style.background = "#d97706";
+        submitBtn.style.borderColor = "#d97706";
+        submitBtn.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline></svg> Guardar Retiro y Generar Acta PDF`;
+      }
+    } else {
+      if (titleEl) titleEl.innerHTML = `<span>🩺</span> Formulario de Entrega de Equipo Médico`;
+      if (subEl) subEl.textContent = "Ingresa los datos técnicos del equipo entregado, servicio clínico receptor, ubicación, estado y firma de conformidad.";
+      if (badgeEl) {
+        badgeEl.textContent = "ACTA DE ENTREGA";
+        badgeEl.style.background = "rgba(14, 165, 233, 0.14)";
+        badgeEl.style.color = "#0284c7";
+      }
+      if (basketEl) basketEl.innerHTML = `🩺 Equipos en esta Entrega (<span id="entrega-equipos-items-count">${this.entregaEquiposCart.length}</span>)`;
+      if (srvLabel) srvLabel.textContent = "Servicio Clínico Destino:";
+      if (recLabel) recLabel.textContent = "Nombre de Quien Recibe:";
+      if (obsLabel) obsLabel.textContent = "Observaciones Técnicas / Estado de Entrega:";
+      if (obsInput) obsInput.placeholder = "Ej: Equipo probado operativo con accesorios completos, calibración vigente hasta dic-2026.";
+      if (firmaLabel) firmaLabel.textContent = "Firma de Recepción Conforme:";
+      if (firmaSub) firmaSub.textContent = "(Firma de quien recibe el equipo médico)";
+      if (btnAddList) {
+        btnAddList.style.background = "#0284c7";
+        btnAddList.style.borderColor = "#0284c7";
+      }
+      if (submitBtn) {
+        submitBtn.style.background = "#0284c7";
+        submitBtn.style.borderColor = "#0284c7";
+        submitBtn.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline></svg> Guardar Entrega y Generar Acta PDF`;
+      }
+    }
+  },
+
+  populateEntregaUbicacionesDatalist() {
+    const dl = document.getElementById("list-ubicaciones-entrega-eq");
+    if (!dl || dl.options.length > 0) return;
+    (this.serviciosClinicosOficiales || []).forEach((srv) => {
+      const opt = document.createElement("option");
+      opt.value = srv;
+      dl.appendChild(opt);
+    });
+  },
+
+  syncEntregaUbicacionFromServicio(servicio) {
+    const ubiInput = document.getElementById("entrega-eq-ubicacion");
+    if (!ubiInput || !servicio) return;
+    if (!ubiInput.value.trim()) {
+      ubiInput.value = this.entregaEquipoMode === "RETIRO" ? "EEMM - OPERACIONES" : servicio;
     }
   },
 
@@ -7003,6 +7237,7 @@ const app = {
     if (fHasta && !fHasta.value) fHasta.value = hoyStr;
 
     this.initEntregaEquipoAutocomplete();
+    this.populateEntregaUbicacionesDatalist();
 
     if (this.entregaEquipoSignaturePad) {
       setTimeout(() => this.entregaEquipoSignaturePad.initCanvas(), 120);
@@ -7034,18 +7269,22 @@ const app = {
       const serie = (eq.serie || "").toLowerCase();
       const marca = (eq.marca || "").toLowerCase();
       const modelo = (eq.modelo || "").toLowerCase();
+      const inv = (eq.inventario || "").toLowerCase();
       const idStr = String(eq.codigo_origen || eq.id_equipo || "");
       const fullText = `${nombre} - ${marca} ${modelo} [inv: ${serie}]`.toLowerCase();
-      return fullText.includes(term) || serie === term || (idStr && idStr === term);
+      return fullText.includes(term) || serie === term || (inv && inv === term) || (idStr && idStr === term);
     });
 
     if (matched) {
+      this.selectedEntregaEquipoId = matched.id_equipo || null;
       const inputNombre = document.getElementById("entrega-eq-nombre");
       const inputMarca = document.getElementById("entrega-eq-marca");
       const inputModelo = document.getElementById("entrega-eq-modelo");
       const inputSerie = document.getElementById("entrega-eq-serie");
       const inputAnio = document.getElementById("entrega-eq-anio");
       const inputInv = document.getElementById("entrega-eq-inventario");
+      const inputUbi = document.getElementById("entrega-eq-ubicacion");
+      const selEst = document.getElementById("entrega-eq-estado");
 
       if (inputNombre && matched.nombre) inputNombre.value = matched.nombre;
       if (inputMarca && matched.marca) inputMarca.value = matched.marca;
@@ -7053,6 +7292,16 @@ const app = {
       if (inputSerie && matched.serie) inputSerie.value = matched.serie;
       if (inputInv && (matched.inventario || matched.serie || matched.codigo_origen)) {
         inputInv.value = matched.inventario || (matched.codigo_origen ? `INV-${matched.codigo_origen}` : matched.serie);
+      }
+      if (inputUbi && matched.ubicacion) inputUbi.value = matched.ubicacion;
+      if (selEst && matched.estado) {
+        if (![...selEst.options].some((o) => o.value === matched.estado)) {
+          const o = document.createElement("option");
+          o.value = matched.estado;
+          o.textContent = matched.estado;
+          selEst.appendChild(o);
+        }
+        selEst.value = matched.estado;
       }
       if (inputAnio) {
         if (matched.fecha_fabricacion) {
@@ -7076,6 +7325,9 @@ const app = {
     const anioInput = document.getElementById("entrega-eq-anio");
     const marcaInput = document.getElementById("entrega-eq-marca");
     const modeloInput = document.getElementById("entrega-eq-modelo");
+    const ubiInput = document.getElementById("entrega-eq-ubicacion");
+    const estSelect = document.getElementById("entrega-eq-estado");
+    const srvSelect = document.getElementById("entrega-eq-servicio");
     const autoSearch = document.getElementById("entrega-eq-autosearch");
 
     const nombre = nombreInput ? nombreInput.value.trim() : "";
@@ -7086,6 +7338,8 @@ const app = {
     const anio = anioInput ? anioInput.value.trim() : "";
     const marca = marcaInput ? marcaInput.value.trim() : "";
     const modelo = modeloInput ? modeloInput.value.trim() : "";
+    const ubicacion = (ubiInput ? ubiInput.value.trim() : "") || (srvSelect ? srvSelect.value.trim() : "");
+    const estado_equipo = estSelect ? estSelect.value.trim() : "Operativo";
 
     if (!nombre) {
       this.showToast("Ingresa el nombre del equipo médico para agregarlo a la lista", "warning");
@@ -7099,14 +7353,18 @@ const app = {
     }
 
     this.entregaEquiposCart.push({
+      id_equipo: this.selectedEntregaEquipoId || null,
       nombre_equipo: nombre,
       marca: marca,
       modelo: modelo,
       serie: finalSerie,
       inventario: inventario || finalSerie,
-      anio_fabricacion: anio
+      anio_fabricacion: anio,
+      ubicacion: ubicacion,
+      estado_equipo: estado_equipo
     });
 
+    this.selectedEntregaEquipoId = null;
     if (nombreInput) nombreInput.value = "";
     if (serieInput) serieInput.value = "";
     if (invInput) invInput.value = "";
@@ -7135,7 +7393,7 @@ const app = {
     if (this.entregaEquiposCart.length === 0) {
       listEl.innerHTML = `
         <div class="entrega-basket-empty" style="font-size: 0.78rem;">
-          Puedes completar los datos arriba y pulsar <strong>"Agregar Equipo a la Lista"</strong> para entregar varios equipos en una misma acta, o guardar directamente con un solo equipo.
+          Puedes completar los datos arriba y pulsar <strong>"Agregar Equipo a la Lista"</strong> para incluir varios equipos en una misma acta, o guardar directamente con un solo equipo.
         </div>
       `;
       return;
@@ -7143,20 +7401,24 @@ const app = {
 
     listEl.innerHTML = this.entregaEquiposCart.map((it, idx) => {
       const mm = [it.marca, it.modelo].filter(Boolean).join(" ");
+      const badgeCls = this.getEstadoBadgeClass(it.estado_equipo || "Operativo");
       return `
         <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.65rem; background: var(--bg-surface); border: 1px solid var(--border); border-radius: 6px; padding: 0.55rem 0.75rem; margin-bottom: 0.45rem;">
           <div style="min-width: 0; flex: 1;">
-            <div style="font-weight: 700; font-size: 0.84rem; color: var(--text-primary);">
-              <span style="color: #0284c7;">#${idx + 1}</span> ${this.escapeHtml(it.nombre_equipo)}
+            <div style="font-weight: 700; font-size: 0.84rem; color: var(--text-primary); display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap;">
+              <span style="color: #0284c7;">#${idx + 1}</span>
+              <span>${this.escapeHtml(it.nombre_equipo)}</span>
+              <span class="badge ${badgeCls}" style="font-size: 0.66rem;">${this.escapeHtml(it.estado_equipo || "Operativo")}</span>
             </div>
             <div style="font-size: 0.74rem; color: var(--text-secondary); margin-top: 2px;">
               ${mm ? `<span>${this.escapeHtml(mm)}</span> · ` : ""}
               <span>Serie: <strong>${this.escapeHtml(it.serie || "S/S")}</strong></span> · 
               <span>Inv: <strong>${this.escapeHtml(it.inventario || "S/I")}</strong></span>
               ${it.anio_fabricacion ? ` · <span>Año: ${this.escapeHtml(it.anio_fabricacion)}</span>` : ""}
+              ${it.ubicacion ? ` · <span>Ubic.: <strong>${this.escapeHtml(it.ubicacion)}</strong></span>` : ""}
             </div>
           </div>
-          <button type="button" class="btn btn-danger btn-xs" onclick="app.removeEquipoFromEntregaList(${idx})" title="Quitar de la entrega" style="padding: 4px 8px; flex-shrink: 0;">
+          <button type="button" class="btn btn-danger btn-xs" onclick="app.removeEquipoFromEntregaList(${idx})" title="Quitar de la lista" style="padding: 4px 8px; flex-shrink: 0;">
             🗑️ Quitar
           </button>
         </div>
@@ -7167,12 +7429,17 @@ const app = {
   resetEntregaEquipoForm() {
     const form = document.getElementById("form-nueva-entrega-equipo");
     if (form) form.reset();
+    this.selectedEntregaEquipoId = null;
     const autoSearch = document.getElementById("entrega-eq-autosearch");
     if (autoSearch) autoSearch.value = "";
     const serieInput = document.getElementById("entrega-eq-serie");
     if (serieInput) serieInput.value = "";
     const anioInput = document.getElementById("entrega-eq-anio");
     if (anioInput) anioInput.value = "";
+    const ubiInput = document.getElementById("entrega-eq-ubicacion");
+    if (ubiInput) ubiInput.value = "";
+    const estSelect = document.getElementById("entrega-eq-estado");
+    if (estSelect) estSelect.value = "Operativo";
     this.entregaEquiposCart = [];
     this.renderEntregaEquiposCart();
     this.clearEntregaEquipoSignature();
@@ -7185,12 +7452,15 @@ const app = {
   },
 
   async submitEntregaEquipo() {
+    const isRetiro = this.entregaEquipoMode === "RETIRO";
     const nombreInput = document.getElementById("entrega-eq-nombre");
     const serieInput = document.getElementById("entrega-eq-serie");
     const invInput = document.getElementById("entrega-eq-inventario");
     const anioInput = document.getElementById("entrega-eq-anio");
     const marcaInput = document.getElementById("entrega-eq-marca");
     const modeloInput = document.getElementById("entrega-eq-modelo");
+    const ubiInput = document.getElementById("entrega-eq-ubicacion");
+    const estSelect = document.getElementById("entrega-eq-estado");
     const servicioSelect = document.getElementById("entrega-eq-servicio");
     const receptorInput = document.getElementById("entrega-eq-receptor");
     const obsInput = document.getElementById("entrega-eq-observaciones");
@@ -7205,6 +7475,8 @@ const app = {
     const marca = marcaInput ? marcaInput.value.trim() : "";
     const modelo = modeloInput ? modeloInput.value.trim() : "";
     const servicio = servicioSelect ? servicioSelect.value.trim() : "";
+    const ubicacion = (ubiInput ? ubiInput.value.trim() : "") || servicio;
+    const estado_equipo = estSelect ? estSelect.value.trim() : "Operativo";
     const receptor = receptorInput ? receptorInput.value.trim() : "";
     const obs = obsInput ? obsInput.value.trim() : "";
 
@@ -7221,34 +7493,42 @@ const app = {
         return;
       }
       itemsToSend.push({
+        id_equipo: this.selectedEntregaEquipoId || null,
         nombre_equipo: nombre,
         marca: marca,
         modelo: modelo,
         serie: finalSerie,
         inventario: inventario || finalSerie,
-        anio_fabricacion: anio
+        anio_fabricacion: anio,
+        ubicacion: ubicacion,
+        estado_equipo: estado_equipo
       });
     }
 
     if (itemsToSend.length === 0) {
-      this.showToast("Debes ingresar o agregar al menos un equipo médico para entregar", "warning");
+      this.showToast("Debes ingresar o agregar al menos un equipo médico", "warning");
       if (nombreInput) nombreInput.focus();
       return;
     }
 
     if (!servicio) {
-      this.showToast("Selecciona el servicio clínico de destino", "warning");
+      this.showToast(isRetiro ? "Selecciona el servicio clínico de origen" : "Selecciona el servicio clínico de destino", "warning");
       if (servicioSelect) servicioSelect.focus();
       return;
     }
+    if (!ubicacion) {
+      this.showToast("Ingresa la ubicación actual o destino del equipo", "warning");
+      if (ubiInput) ubiInput.focus();
+      return;
+    }
     if (!receptor) {
-      this.showToast("Ingresa el nombre del funcionario que recibe el equipo", "warning");
+      this.showToast(isRetiro ? "Ingresa el nombre de quien entrega el equipo" : "Ingresa el nombre del funcionario que recibe el equipo", "warning");
       if (receptorInput) receptorInput.focus();
       return;
     }
 
     if (!this.entregaEquipoSignaturePad || this.entregaEquipoSignaturePad.isEmpty()) {
-      this.showToast("Debe registrar la firma digital de recepción conforme en el recuadro", "warning");
+      this.showToast("Debe registrar la firma digital de conformidad en el recuadro", "warning");
       return;
     }
 
@@ -7265,8 +7545,11 @@ const app = {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          tipo_acta: this.entregaEquipoMode,
           items: itemsToSend,
           servicio: servicio,
+          ubicacion: ubicacion,
+          estado_equipo: estado_equipo,
           nombre_receptor: receptor,
           usuario_entrega: usuarioEntrega,
           firma_data: firmaData,
@@ -7278,36 +7561,49 @@ const app = {
       try { data = await res.json(); } catch (e) {}
 
       if (!res.ok) {
-        throw new Error((data && data.detail) || `Error ${res.status} al registrar entrega`);
+        throw new Error((data && data.detail) || `Error ${res.status} al registrar el acta`);
+      }
+
+      // Sincronizar catálogo en memoria si algún equipo cambió estado/ubicación
+      if (data && Array.isArray(data.items) && Array.isArray(this.equiposBase)) {
+        data.items.forEach((it) => {
+          if (it.id_equipo) {
+            const idx = this.equiposBase.findIndex((x) => Number(x.id_equipo) === Number(it.id_equipo));
+            if (idx !== -1) {
+              this.equiposBase[idx].estado = it.estado_equipo || data.estado_equipo;
+              this.equiposBase[idx].ubicacion = it.ubicacion || data.ubicacion;
+            }
+          }
+        });
       }
 
       const eqWord = itemsToSend.length > 1 ? `${itemsToSend.length} equipos` : "equipo";
-      this.showToast(`Acta de entrega de ${eqWord} registrada con éxito`, "success");
+      this.showToast(
+        isRetiro ? `Acta de retiro de ${eqWord} registrada con éxito` : `Acta de entrega de ${eqWord} registrada con éxito`,
+        "success"
+      );
 
-      // Descargar o abrir el acta PDF generada
       if (data && data.id) {
         const folioClean = (data.folio || `EQ_${data.id}`).replace('/', '_');
-        this.downloadEntregaEquipoPdf(data.id, folioClean);
+        this.downloadEntregaEquipoPdf(data.id, folioClean, this.entregaEquipoMode);
       }
 
       this.resetEntregaEquipoForm();
       this.switchEntregaEquiposSubTab("historial");
 
     } catch (err) {
-      console.error("Error al registrar entrega de equipo:", err);
-      this.showToast(err.message || "Error al registrar la entrega de equipo", "error");
+      console.error("Error al registrar acta de equipo:", err);
+      this.showToast(err.message || "Error al registrar el acta de equipo", "error");
     } finally {
       if (submitBtn) {
         submitBtn.disabled = false;
-        submitBtn.innerHTML = `
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline></svg>
-          Guardar Entrega y Generar Acta PDF
-        `;
+        this._applyEntregaRetiroFormMode(this.entregaEquipoMode === "RETIRO");
       }
     }
   },
 
   async loadHistorialEntregasEquipos() {
+    const fTipo = document.getElementById("filtro-entrega-eq-tipo");
     const fDesde = document.getElementById("filtro-entrega-eq-desde");
     const fHasta = document.getElementById("filtro-entrega-eq-hasta");
     const fServicio = document.getElementById("filtro-entrega-eq-servicio");
@@ -7319,18 +7615,20 @@ const app = {
 
     tbody.innerHTML = `
       <tr>
-        <td colspan="9" style="text-align: center; padding: 2rem; color: var(--text-tertiary);">
-          <span class="spinner-border spinner-border-sm" style="width:16px;height:16px;border-width:2px;"></span> Cargando historial de entregas de equipos...
+        <td colspan="11" style="text-align: center; padding: 2rem; color: var(--text-tertiary);">
+          <span class="spinner-border spinner-border-sm" style="width:16px;height:16px;border-width:2px;"></span> Cargando historial de entregas y retiros...
         </td>
       </tr>
     `;
 
+    const tipoActa = fTipo ? fTipo.value.trim() : "";
     const desde = fDesde ? fDesde.value.trim() : "";
     const hasta = fHasta ? fHasta.value.trim() : "";
     const servicio = fServicio ? fServicio.value.trim() : "";
     const q = fQ ? fQ.value.trim() : "";
 
     const params = new URLSearchParams();
+    if (tipoActa) params.append("tipo_acta", tipoActa);
     if (desde) params.append("fecha_inicio", desde);
     if (hasta) params.append("fecha_fin", hasta);
     if (servicio) params.append("servicio", servicio);
@@ -7339,12 +7637,13 @@ const app = {
 
     try {
       const res = await fetch(`/api/entregas-equipos?${params.toString()}`);
-      if (!res.ok) throw new Error("Error al consultar entregas de equipos");
+      if (!res.ok) throw new Error("Error al consultar entregas y retiros");
       const rows = await res.json();
       this.entregasEquiposData = Array.isArray(rows) ? rows : [];
 
-      // KPIs
       const totalActas = this.entregasEquiposData.length;
+      const totalRetiros = this.entregasEquiposData.filter(e => (e.tipo_acta || "").toUpperCase() === "RETIRO" || String(e.folio || "").toUpperCase().startsWith("RET-")).length;
+      const totalEntregas = totalActas - totalRetiros;
       const totalEquiposCount = this.entregasEquiposData.reduce((acc, e) => acc + ((Array.isArray(e.items) && e.items.length > 0) ? e.items.length : 1), 0);
       const serviciosUnicos = new Set(this.entregasEquiposData.map(e => e.servicio).filter(Boolean));
 
@@ -7352,14 +7651,18 @@ const app = {
         kpiBar.innerHTML = `
           <div style="background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 0.75rem 1rem;">
             <div style="font-size: 0.7rem; color: var(--text-tertiary); text-transform: uppercase; font-weight: 700;">Actas de Entrega</div>
-            <div style="font-size: 1.35rem; font-weight: 800; color: #0284c7; margin-top: 2px;">${totalActas}</div>
+            <div style="font-size: 1.35rem; font-weight: 800; color: #0284c7; margin-top: 2px;">${totalEntregas}</div>
           </div>
           <div style="background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 0.75rem 1rem;">
-            <div style="font-size: 0.7rem; color: var(--text-tertiary); text-transform: uppercase; font-weight: 700;">Equipos Entregados</div>
+            <div style="font-size: 0.7rem; color: var(--text-tertiary); text-transform: uppercase; font-weight: 700;">Actas de Retiro</div>
+            <div style="font-size: 1.35rem; font-weight: 800; color: #d97706; margin-top: 2px;">${totalRetiros}</div>
+          </div>
+          <div style="background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 0.75rem 1rem;">
+            <div style="font-size: 0.7rem; color: var(--text-tertiary); text-transform: uppercase; font-weight: 700;">Equipos Movilizados</div>
             <div style="font-size: 1.35rem; font-weight: 800; color: var(--primary); margin-top: 2px;">${totalEquiposCount}</div>
           </div>
           <div style="background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 0.75rem 1rem;">
-            <div style="font-size: 0.7rem; color: var(--text-tertiary); text-transform: uppercase; font-weight: 700;">Servicios Receptores</div>
+            <div style="font-size: 0.7rem; color: var(--text-tertiary); text-transform: uppercase; font-weight: 700;">Servicios Involucrados</div>
             <div style="font-size: 1.35rem; font-weight: 800; color: #10b981; margin-top: 2px;">${serviciosUnicos.size} áreas</div>
           </div>
         `;
@@ -7368,10 +7671,10 @@ const app = {
       if (totalActas === 0) {
         tbody.innerHTML = `
           <tr>
-            <td colspan="9" style="text-align: center; padding: 2.5rem 1rem; color: var(--text-tertiary);">
+            <td colspan="11" style="text-align: center; padding: 2.5rem 1rem; color: var(--text-tertiary);">
               <div style="font-size: 1.75rem; margin-bottom: 0.4rem;">🩺</div>
-              <div style="font-weight: 600; color: var(--text-secondary);">No se encontraron actas de entrega de equipos en este período.</div>
-              <div style="font-size: 0.78rem; margin-top: 4px;">Ajusta los filtros o registra una nueva entrega desde el formulario.</div>
+              <div style="font-weight: 600; color: var(--text-secondary);">No se encontraron actas en este período.</div>
+              <div style="font-size: 0.78rem; margin-top: 4px;">Ajusta los filtros o registra una nueva entrega o retiro desde el formulario.</div>
             </td>
           </tr>
         `;
@@ -7381,6 +7684,15 @@ const app = {
       tbody.innerHTML = this.entregasEquiposData.map(e => {
         const fecha = e.fecha_fmt || e.fecha || "";
         const folio = e.folio || `ENT-EQ-${e.id}`;
+        const tipoActa = ((e.tipo_acta || "").toUpperCase() === "RETIRO" || folio.toUpperCase().startsWith("RET-")) ? "RETIRO" : "ENTREGA";
+        const isRetiro = tipoActa === "RETIRO";
+        const estadoEq = e.estado_equipo || "Operativo";
+        const ubicacionEq = e.ubicacion || e.servicio || "";
+        const badgeTipo = isRetiro
+          ? `<span class="badge" style="background: rgba(245, 158, 11, 0.16); color: #b45309; font-weight: 700;">RETIRO</span>`
+          : `<span class="badge" style="background: rgba(14, 165, 233, 0.14); color: #0284c7; font-weight: 700;">ENTREGA</span>`;
+        const badgeEstado = `<span class="badge ${this.getEstadoBadgeClass(estadoEq)}">${this.escapeHtml(estadoEq)}</span>`;
+
         const firmaThumb = e.firma_data
           ? `<img src="${e.firma_data}" alt="Firma" style="max-height: 28px; max-width: 75px; object-fit: contain; background: white; border: 1px solid var(--border-subtle); border-radius: 3px; padding: 1px; cursor: pointer;" onclick="app.showFirmaModal('${this.escapeHtml(e.firma_data)}', '${this.escapeHtml(folio)}')">`
           : `<span style="font-size: 0.7rem; color: var(--text-tertiary);">(Sin firma)</span>`;
@@ -7391,7 +7703,7 @@ const app = {
 
         if (itemsArr && itemsArr.length > 1) {
           eqHtml = `
-            <div style="font-weight: 700; font-size: 0.8rem; color: #0284c7; margin-bottom: 2px;">${itemsArr.length} equipos entregados:</div>
+            <div style="font-weight: 700; font-size: 0.8rem; color: ${isRetiro ? '#b45309' : '#0284c7'}; margin-bottom: 2px;">${itemsArr.length} equipos:</div>
             <ul style="margin: 0; padding-left: 1rem; font-size: 0.76rem; color: var(--text-primary); line-height: 1.35;">
               ${itemsArr.map(it => {
                 const mm = [it.marca, it.modelo].filter(Boolean).join(" ");
@@ -7416,8 +7728,9 @@ const app = {
 
         return `
           <tr>
+            <td>${badgeTipo}</td>
             <td>
-              <span class="badge" style="background: rgba(14, 165, 233, 0.12); color: #0284c7; font-weight: 700; font-family: monospace;">
+              <span class="badge" style="background: ${isRetiro ? 'rgba(245, 158, 11, 0.12)' : 'rgba(14, 165, 233, 0.12)'}; color: ${isRetiro ? '#b45309' : '#0284c7'}; font-weight: 700; font-family: monospace;">
                 ${this.escapeHtml(folio)}
               </span>
             </td>
@@ -7432,12 +7745,16 @@ const app = {
               ${invHtml}
             </td>
             <td>
-              <span style="font-weight: 600; color: var(--text-primary); font-size: 0.825rem;">
+              <div style="font-weight: 600; color: var(--text-primary); font-size: 0.8rem;">
                 ${this.escapeHtml(e.servicio || '')}
-              </span>
+              </div>
+              <div style="font-size: 0.72rem; color: var(--primary); margin-top: 2px;">
+                📍 ${this.escapeHtml(ubicacionEq || '-')}
+              </div>
             </td>
+            <td>${badgeEstado}</td>
             <td>
-              <div style="font-weight: 600; font-size: 0.825rem; color: var(--text-primary);">
+              <div style="font-weight: 600; font-size: 0.8rem; color: var(--text-primary);">
                 ${this.escapeHtml(e.nombre_receptor || '')}
               </div>
             </td>
@@ -7448,11 +7765,13 @@ const app = {
               ${firmaThumb}
             </td>
             <td style="text-align: center; white-space: nowrap;">
-              <button type="button" class="btn btn-outline btn-xs" onclick="app.downloadEntregaEquipoPdf(${e.id}, '${this.escapeHtml(folio)}')" title="Descargar acta individual oficial en PDF" style="display: inline-flex; align-items: center; gap: 3px; padding: 4px 7px; font-weight: 600;">
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg>
-                PDF
+              <button type="button" class="btn btn-outline btn-xs" onclick="app.openActaEstadoModal(${e.id})" title="Cambiar estado o ubicación en acta (actualiza historial del equipo)" style="padding: 4px 7px; font-weight: 600;">
+                🔄 Estado
               </button>
-              <button type="button" class="btn btn-danger btn-xs" onclick="app.deleteEntregaEquipo(${e.id})" title="Eliminar acta de entrega" style="padding: 4px 7px; margin-left: 3px;">
+              <button type="button" class="btn btn-outline btn-xs" onclick="app.downloadEntregaEquipoPdf(${e.id}, '${this.escapeHtml(folio)}', '${tipoActa}')" title="Descargar acta oficial en PDF" style="display: inline-flex; align-items: center; gap: 3px; padding: 4px 7px; margin-left: 3px; font-weight: 600;">
+                📄 PDF
+              </button>
+              <button type="button" class="btn btn-danger btn-xs" onclick="app.deleteEntregaEquipo(${e.id})" title="Eliminar acta" style="padding: 4px 7px; margin-left: 3px;">
                 🗑️
               </button>
             </td>
@@ -7461,36 +7780,103 @@ const app = {
       }).join("");
 
     } catch (err) {
-      console.error("Error al cargar historial de entregas de equipos:", err);
+      console.error("Error al cargar historial de entregas/retiros:", err);
       tbody.innerHTML = `
         <tr>
-          <td colspan="9" style="text-align: center; padding: 2rem; color: var(--danger, #ef4444);">
-            No fue posible cargar el historial de entregas: ${this.escapeHtml(err.message || 'Error del servidor')}
+          <td colspan="11" style="text-align: center; padding: 2rem; color: var(--danger, #ef4444);">
+            No fue posible cargar el historial: ${this.escapeHtml(err.message || 'Error del servidor')}
           </td>
         </tr>
       `;
     }
   },
 
-  downloadEntregaEquipoPdf(id, folio) {
+  openActaEstadoModal(idActa) {
+    const acta = (this.entregasEquiposData || []).find((a) => Number(a.id) === Number(idActa));
+    if (!acta) return;
+    const modal = document.getElementById("modal-acta-estado");
+    if (!modal) return;
+    this.populateEntregaUbicacionesDatalist();
+
+    document.getElementById("mae-acta-id").value = acta.id;
+    document.getElementById("mae-estado").value = acta.estado_equipo || "Operativo";
+    document.getElementById("mae-ubicacion").value = acta.ubicacion || acta.servicio || "";
+    document.getElementById("mae-observaciones").value = acta.observaciones || "";
+    const sub = document.getElementById("modal-acta-estado-sub");
+    if (sub) sub.textContent = `Folio ${acta.folio || acta.id} · ${acta.nombre_equipo || ''}`;
+
+    modal.classList.add("active");
+  },
+
+  closeActaEstadoModal() {
+    const modal = document.getElementById("modal-acta-estado");
+    if (modal) modal.classList.remove("active");
+  },
+
+  async submitActaEstadoUpdate() {
+    const idActa = document.getElementById("mae-acta-id").value;
+    const estado_equipo = document.getElementById("mae-estado").value;
+    const ubicacion = document.getElementById("mae-ubicacion").value.trim();
+    const observaciones = document.getElementById("mae-observaciones").value.trim();
+    const usuario_entrega = (this.currentUser && (this.currentUser.nombre || this.currentUser.username)) || "Técnico EEMM";
+    const btn = document.getElementById("btn-save-acta-estado");
+
+    if (btn) btn.disabled = true;
+    try {
+      const res = await fetch(`/api/entregas-equipos/${idActa}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ estado_equipo, ubicacion, observaciones, usuario_entrega })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || "No se pudo actualizar el estado");
+
+      // Actualizar caché local de equipos si corresponde
+      if (data.acta && Array.isArray(data.acta.items) && Array.isArray(this.equiposBase)) {
+        data.acta.items.forEach((it) => {
+          if (it.id_equipo) {
+            const idx = this.equiposBase.findIndex((x) => Number(x.id_equipo) === Number(it.id_equipo));
+            if (idx !== -1) {
+              this.equiposBase[idx].estado = estado_equipo;
+              if (ubicacion) this.equiposBase[idx].ubicacion = ubicacion;
+            }
+          }
+        });
+      }
+
+      this.closeActaEstadoModal();
+      this.showToast("Estado y ubicación actualizados en acta e historial del equipo", "success");
+      this.loadHistorialEntregasEquipos();
+    } catch (err) {
+      this.showToast(err.message || "Error actualizando estado en acta", "error");
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  },
+
+  downloadEntregaEquipoPdf(id, folio, tipoActa = "ENTREGA") {
     const folioClean = (folio || `EQ_${id}`).replace('/', '_');
-    const filename = `Acta_Entrega_${folioClean}.pdf`;
+    const isRetiro = (tipoActa || "").toUpperCase() === "RETIRO" || folioClean.toUpperCase().startsWith("RET-");
+    const filename = `${isRetiro ? "Acta_Retiro" : "Acta_Entrega"}_${folioClean}.pdf`;
     const userIdParam = (this.currentUser && this.currentUser.id) ? `&user_id=${this.currentUser.id}` : '';
     this.handlePdfDownloadOrView(`/api/entregas-equipos/${id}/pdf?download=true${userIdParam}`, filename);
   },
 
   exportEntregasEquiposPdf() {
+    const fTipo = document.getElementById("filtro-entrega-eq-tipo");
     const fDesde = document.getElementById("filtro-entrega-eq-desde");
     const fHasta = document.getElementById("filtro-entrega-eq-hasta");
     const fServicio = document.getElementById("filtro-entrega-eq-servicio");
     const fQ = document.getElementById("filtro-entrega-eq-q");
 
+    const tipoActa = fTipo ? fTipo.value.trim() : "";
     const desde = fDesde ? fDesde.value.trim() : "";
     const hasta = fHasta ? fHasta.value.trim() : "";
     const servicio = fServicio ? fServicio.value.trim() : "";
     const q = fQ ? fQ.value.trim() : "";
 
     const params = new URLSearchParams();
+    if (tipoActa) params.append("tipo_acta", tipoActa);
     if (desde) params.append("fecha_inicio", desde);
     if (hasta) params.append("fecha_fin", hasta);
     if (servicio) params.append("servicio", servicio);
@@ -7501,13 +7887,13 @@ const app = {
     const fIni = desde || "inicio";
     const fFin = hasta || "actual";
     const srvSlug = servicio ? `_${servicio.replace(/ /g, '_')}` : "";
-    const filename = `Reporte_Entregas_Equipos${srvSlug}_${fIni}_${fFin}.pdf`;
+    const filename = `Reporte_Entregas_Retiros_Equipos${srvSlug}_${fIni}_${fFin}.pdf`;
 
     this.handlePdfDownloadOrView(url, filename);
   },
 
   async deleteEntregaEquipo(id) {
-    if (!confirm("¿Estás seguro de que deseas eliminar esta acta de entrega de equipo?")) {
+    if (!confirm("¿Estás seguro de que deseas eliminar esta acta?")) {
       return;
     }
     try {
@@ -8758,7 +9144,7 @@ const app = {
   /* ==========================================================================
      SISTEMA DE AUTO-ACTUALIZACIÓN DE LA APLICACIÓN (IN-APP UPDATER)
      ========================================================================== */
-  currentAppVersion: "1.12.10",
+  currentAppVersion: "1.12.11",
   pendingUpdateInfo: null,
   updateDownloading: false,
 

@@ -3734,6 +3734,60 @@ select.form-control {
   }
 }
 
+/* Historial y Documentos Relacionados dentro del Desplegable de Equipos */
+.equipo-historial-drawer {
+  margin-top: 0.9rem;
+  padding-top: 0.9rem;
+  border-top: 1.5px dashed var(--border);
+  animation: slideDownResult 0.2s ease-out;
+}
+
+.equipo-historial-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.9rem;
+}
+
+.equipo-historial-box {
+  background-color: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 0.75rem 0.9rem;
+}
+
+.equipo-historial-box-title {
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-secondary);
+  margin-bottom: 0.6rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.equipo-doc-item,
+.equipo-hist-item {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm, 6px);
+  padding: 0.55rem 0.7rem;
+  margin-bottom: 0.45rem;
+}
+
+.equipo-doc-item:last-child,
+.equipo-hist-item:last-child {
+  margin-bottom: 0;
+}
+
+@media (max-width: 900px) {
+  .equipo-historial-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 
 
 
