@@ -176,7 +176,7 @@
 
             <!-- Versión de la Aplicación -->
             <div style="padding: 0.45rem 0.65rem 0.25rem 0.65rem; font-size: 0.68rem; color: var(--text-tertiary); display: flex; justify-content: space-between; align-items: center; border-top: 1px solid var(--border-subtle); margin-top: 2px;">
-              <span>Hospital Claudio Vicuña · <strong>v1.12.9</strong></span>
+              <span>Hospital Claudio Vicuña · <strong>v1.12.10</strong></span>
               <button type="button" onclick="app.closeUserDropdown(); app.checkForUpdates(false);" style="background: none; border: none; color: var(--color-primary); cursor: pointer; font-size: 0.68rem; font-weight: 600; text-decoration: underline; padding: 0;" title="Comprobar si hay una versión más nueva">Actualizar</button>
             </div>
           </div>
@@ -234,7 +234,7 @@
             Ingresar al Sistema
           </button>
           <div style="text-align: center; margin-top: 1rem; font-size: 0.72rem; color: var(--text-tertiary);">
-            Hospital Claudio Vicuña · Versión <strong>1.12.9</strong>
+            Hospital Claudio Vicuña · Versión <strong>1.12.10</strong>
           </div>
         </form>
       </section>
@@ -1138,7 +1138,7 @@
 
 
       <!-- ====================================================================
-           4. VISTA EQUIPOS MÉDICOS (Catálogo 2.553)
+           4. VISTA EQUIPOS MÉDICOS (Catálogo y Ficha Técnica Completa)
            ==================================================================== -->
       <section id="view-equipos" style="display: none;">
         <div class="panel">
@@ -1149,7 +1149,7 @@
             </div>
             <div style="display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;">
               <div class="catalog-search-wrapper">
-                <input type="text" id="equipos-catalog-search" class="form-control" placeholder="Buscar equipo, serie o marca..." oninput="app.searchCatalogDebounced()">
+                <input type="text" id="equipos-catalog-search" class="form-control" placeholder="Buscar equipo, serie, inventario, proveedor..." oninput="app.searchCatalogDebounced()">
               </div>
               <button type="button" class="btn btn-primary" onclick="app.openNewEquipmentModal()" style="white-space: nowrap; display: inline-flex; align-items: center; gap: 6px;">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
@@ -1158,24 +1158,76 @@
             </div>
           </div>
 
-          <div class="table-responsive">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th style="width: 60px;">ID</th>
-                  <th>Equipo Médico</th>
-                  <th>Marca</th>
-                  <th>Modelo</th>
-                  <th>N° Serie</th>
-                  <th>Categoría</th>
-                  <th>Estado</th>
-                  <th class="col-actions" style="text-align: center;">Acción</th>
-                </tr>
-              </thead>
-              <tbody id="equipos-catalog-tbody">
-                <!-- Rellenado por JS -->
-              </tbody>
-            </table>
+          <!-- Filtros de Estado y Ubicación + Pestaña Desplegable de Listado -->
+          <div class="equipos-filter-bar">
+            <select id="equipos-filter-estado" class="form-control" onchange="app.onEquiposFilterChange()" title="Filtrar por estado operativo">
+              <option value="">Todos los Estados</option>
+              <option value="Operativo">Operativo</option>
+              <option value="Fuera de Servicio">Fuera de Servicio</option>
+              <option value="En Mantención">En Mantención</option>
+              <option value="En Espera de Repuestos">En Espera de Repuestos</option>
+              <option value="De Baja">De Baja</option>
+            </select>
+
+            <select id="equipos-filter-ubicacion" class="form-control" onchange="app.onEquiposFilterChange()" title="Filtrar por servicio o ubicación">
+              <option value="">Todas las Ubicaciones (Servicios)</option>
+            </select>
+
+            <div style="margin-left: auto; display: flex; gap: 0.45rem; flex-wrap: wrap;">
+              <button type="button" class="btn btn-outline btn-sm" id="btn-equipos-expand-all" onclick="app.toggleAllEquiposFichas()" title="Desplegar o contraer la ficha de datos de todos los equipos visibles">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                <span id="btn-equipos-expand-all-label">Desplegar Todas las Fichas</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Pestañas de Vista (Catálogo Desplegable vs Listado Completo de Datos) -->
+          <div class="historial-subnav-container" style="margin-bottom: 1rem;">
+            <button type="button" class="historial-subnav-btn active" id="btn-equipos-subnav-catalogo" onclick="app.switchEquiposTab('catalogo')">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"></rect><line x1="3" y1="10" x2="21" y2="10"></line></svg>
+              Catálogo con Ficha Desplegable
+            </button>
+            <button type="button" class="historial-subnav-btn" id="btn-equipos-subnav-listado" onclick="app.switchEquiposTab('listado')">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line></svg>
+              Listado Completo de Datos
+            </button>
+          </div>
+
+          <!-- Subvista 1: Tabla Catálogo con Fila Desplegable por Equipo -->
+          <div id="equipos-tab-catalogo">
+            <div class="table-responsive">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th style="width: 60px;">ID</th>
+                    <th>Equipo Médico</th>
+                    <th>Marca</th>
+                    <th>Modelo</th>
+                    <th>N° Serie</th>
+                    <th>Inventario</th>
+                    <th>Ubicación (Servicio)</th>
+                    <th>Estado</th>
+                    <th class="col-actions" style="text-align: center;">Acción</th>
+                  </tr>
+                </thead>
+                <tbody id="equipos-catalog-tbody">
+                  <!-- Rellenado por JS -->
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Subvista 2: Pestaña Desplegada con Listado Completo de Todos los Datos del Equipo -->
+          <div id="equipos-tab-listado" class="equipos-listado-tab-panel" style="display: none;">
+            <div style="padding: 0.75rem 1rem; background: var(--bg-subtle); border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem;">
+              <div style="font-size: 0.82rem; font-weight: 600; color: var(--text-secondary);">
+                Listado detallado: Nombre, Marca, Modelo, Serie, Inventario, F. Fabricación, Licitación, O. de Compra, Proveedor, RUT Proveedor, Garantía, Estado y Ubicación.
+              </div>
+              <span id="equipos-listado-count" class="badge badge-tecnico">0 equipos mostrados</span>
+            </div>
+            <div id="equipos-listado-container" class="equipos-listado-card-grid">
+              <!-- Rellenado por JS -->
+            </div>
           </div>
         </div>
       </section>
@@ -3213,10 +3265,10 @@
     </div>
 
     <!-- ====================================================================
-         MODAL AGREGAR EQUIPO MÉDICO AL CATÁLOGO
+         MODAL AGREGAR / EDITAR EQUIPO MÉDICO EN CATÁLOGO
          ==================================================================== -->
     <div id="modal-nuevo-equipo" class="modal-overlay" onclick="if(event.target === this) app.closeNewEquipmentModal();">
-      <div class="modal-card" style="max-width: 580px;">
+      <div class="modal-card" style="max-width: 680px;">
         <div class="panel-header" style="margin-bottom: 1.15rem;">
           <div>
             <h3 class="panel-title" style="display: flex; align-items: center; gap: 7px;">
@@ -3227,70 +3279,97 @@
                 <line x1="12" y1="7" x2="12" y2="13"></line>
                 <line x1="9" y1="10" x2="15" y2="10"></line>
               </svg>
-              Registrar Nuevo Equipo Médico
+              <span id="modal-equipo-titulo">Registrar Nuevo Equipo Médico</span>
             </h3>
-            <p class="panel-subtitle">Incorporar equipamiento clínico al inventario maestro hospitalario</p>
+            <p class="panel-subtitle" id="modal-equipo-subtitulo">Incorporar equipamiento clínico al inventario maestro hospitalario</p>
           </div>
           <button class="btn-icon" onclick="app.closeNewEquipmentModal()" title="Cerrar ventana">✕</button>
         </div>
 
         <form id="form-nuevo-equipo" onsubmit="app.submitNewEquipment(event)">
+          <input type="hidden" id="ne-id-equipo" value="">
           <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.85rem;">
             <!-- Nombre del Equipo -->
-            <div class="form-group" style="grid-column: span 2;">
+            <div class="form-group" style="grid-column: 1 / -1;">
               <label class="form-label" for="ne-nombre">Nombre del Equipo Médico <span class="req">*</span>:</label>
               <input type="text" id="ne-nombre" class="form-control" placeholder="Ej: Monitor Multiparámetro, Electrocardiógrafo, Ventilador..." required autocomplete="off">
             </div>
 
             <!-- Marca -->
             <div class="form-group">
-              <label class="form-label" for="ne-marca">Marca <span class="req">*</span>:</label>
-              <input type="text" id="ne-marca" class="form-control" placeholder="Ej: Mindray, Edan, Philips, Dräger..." required autocomplete="off">
+              <label class="form-label" for="ne-marca">Marca:</label>
+              <input type="text" id="ne-marca" class="form-control" placeholder="Ej: Mindray, Edan, Philips, Dräger..." autocomplete="off">
             </div>
 
             <!-- Modelo -->
             <div class="form-group">
-              <label class="form-label" for="ne-modelo">Modelo <span class="req">*</span>:</label>
-              <input type="text" id="ne-modelo" class="form-control" placeholder="Ej: iM8, BeneVision N15, Primus..." required autocomplete="off">
+              <label class="form-label" for="ne-modelo">Modelo:</label>
+              <input type="text" id="ne-modelo" class="form-control" placeholder="Ej: iM8, BeneVision N15, Primus..." autocomplete="off">
             </div>
 
             <!-- Número de Serie -->
             <div class="form-group">
-              <label class="form-label" for="ne-serie">Número de Serie <span class="req">*</span>:</label>
-              <input type="text" id="ne-serie" class="form-control" placeholder="Ej: SN-9843210 (o S/N)" required style="font-family: var(--font-mono);" autocomplete="off">
+              <label class="form-label" for="ne-serie">Número de Serie:</label>
+              <input type="text" id="ne-serie" class="form-control" placeholder="Ej: SN-9843210 (o S/N)" style="font-family: var(--font-mono);" autocomplete="off">
             </div>
 
-            <!-- Categoría Técnica / Pauta -->
+            <!-- Número de Inventario -->
             <div class="form-group">
-              <label class="form-label" for="ne-categoria">Categoría de Pauta <span class="req">*</span>:</label>
-              <select id="ne-categoria" class="form-control" required>
-                <option value="GENERAL">GENERAL</option>
-                <option value="VENTILACION">VENTILACIÓN</option>
-                <option value="MONITOREO">MONITOREO</option>
-                <option value="ASPIRACION">ASPIRACIÓN</option>
-                <option value="LABORATORIO">LABORATORIO</option>
-                <option value="CALEFACCION">CALEFACCIÓN</option>
-                <option value="CARPA">CARPA</option>
-                <option value="CARROS">CARROS</option>
-                <option value="CHATAS">CHATAS</option>
-                <option value="ECOGRAFO">ECÓGRAFO</option>
-                <option value="ELECTROVISTURI">ELECTROBISTURÍ</option>
-                <option value="ESTERILIZACION">ESTERILIZACIÓN</option>
-                <option value="GABINETE">GABINETE</option>
-                <option value="INCUBADORA">INCUBADORA</option>
-                <option value="MEDICIONES">MEDICIONES</option>
-                <option value="OPTICA">ÓPTICA</option>
-                <option value="PRESION">PRESIÓN</option>
-                <option value="REFRIGERACION">REFRIGERACIÓN</option>
-                <option value="RX">RAYOS X (RX)</option>
-                <option value="SELLADORA">SELLADORA</option>
-                <option value="TRASLADORAS">TRASLADORAS</option>
+              <label class="form-label" for="ne-inventario">N° de Inventario:</label>
+              <input type="text" id="ne-inventario" class="form-control" placeholder="Ej: INV-2026-001 o 104829" style="font-family: var(--font-mono);" autocomplete="off">
+            </div>
+
+            <!-- Fecha de Fabricación -->
+            <div class="form-group">
+              <label class="form-label" for="ne-fecha-fabricacion">Fecha de Fabricación:</label>
+              <input type="text" id="ne-fecha-fabricacion" class="form-control" placeholder="Ej: 15/03/2023 o 2023" autocomplete="off">
+            </div>
+
+            <!-- Garantía -->
+            <div class="form-group">
+              <label class="form-label" for="ne-garantia">Garantía:</label>
+              <input type="text" id="ne-garantia" class="form-control" placeholder="Ej: 24 meses / Vigente hasta 12/2027" autocomplete="off">
+            </div>
+
+            <!-- Licitación -->
+            <div class="form-group">
+              <label class="form-label" for="ne-licitacion">Licitación:</label>
+              <input type="text" id="ne-licitacion" class="form-control" placeholder="Ej: ID 1234-56-LP24" autocomplete="off">
+            </div>
+
+            <!-- Orden de Compra -->
+            <div class="form-group">
+              <label class="form-label" for="ne-orden-compra">Orden de Compra:</label>
+              <input type="text" id="ne-orden-compra" class="form-control" placeholder="Ej: OC 1234-567-SE24" autocomplete="off">
+            </div>
+
+            <!-- Proveedor -->
+            <div class="form-group">
+              <label class="form-label" for="ne-proveedor">Proveedor:</label>
+              <input type="text" id="ne-proveedor" class="form-control" placeholder="Nombre o razón social del proveedor" autocomplete="off">
+            </div>
+
+            <!-- RUT del Proveedor -->
+            <div class="form-group">
+              <label class="form-label" for="ne-rut-proveedor">RUT del Proveedor:</label>
+              <input type="text" id="ne-rut-proveedor" class="form-control" placeholder="Ej: 76.123.456-7" oninput="app.formatRutInput(this)" style="font-family: var(--font-mono);" autocomplete="off">
+            </div>
+
+            <!-- Estado Operativo -->
+            <div class="form-group">
+              <label class="form-label" for="ne-estado">Estado del Equipo:</label>
+              <select id="ne-estado" class="form-control">
+                <option value="Operativo" selected>Operativo</option>
+                <option value="Fuera de Servicio">Fuera de Servicio</option>
+                <option value="En Mantención">En Mantención</option>
+                <option value="En Espera de Repuestos">En Espera de Repuestos</option>
+                <option value="De Baja">De Baja</option>
               </select>
             </div>
 
             <!-- Ubicación / Unidad Hospitalaria -->
             <div class="form-group">
-              <label class="form-label" for="ne-ubicacion">Ubicación / Servicio:</label>
+              <label class="form-label" for="ne-ubicacion">Ubicación (Servicio Clínico):</label>
               <select id="ne-ubicacion" class="form-control">
                 <option value="">Seleccionar Unidad Hospitalaria...</option>
                 <option value="ABASTECIMIENTO">ABASTECIMIENTO</option>
@@ -3346,26 +3425,42 @@
               </select>
             </div>
 
-            <!-- Estado Operativo Inicial -->
+            <!-- Categoría Técnica / Pauta -->
             <div class="form-group">
-              <label class="form-label" for="ne-estado">Estado Operativo:</label>
-              <select id="ne-estado" class="form-control">
-                <option value="Operativo" selected>Operativo</option>
-                <option value="En Mantención">En Mantención</option>
-                <option value="En Espera de Repuestos">En Espera de Repuestos</option>
-                <option value="Fuera de Servicio">Fuera de Servicio</option>
-                <option value="De Baja">De Baja</option>
+              <label class="form-label" for="ne-categoria">Categoría de Pauta:</label>
+              <select id="ne-categoria" class="form-control">
+                <option value="GENERAL">GENERAL</option>
+                <option value="VENTILACION">VENTILACIÓN</option>
+                <option value="MONITOREO">MONITOREO</option>
+                <option value="ASPIRACION">ASPIRACIÓN</option>
+                <option value="LABORATORIO">LABORATORIO</option>
+                <option value="CALEFACCION">CALEFACCIÓN</option>
+                <option value="CARPA">CARPA</option>
+                <option value="CARROS">CARROS</option>
+                <option value="CHATAS">CHATAS</option>
+                <option value="ECOGRAFO">ECÓGRAFO</option>
+                <option value="ELECTROVISTURI">ELECTROBISTURÍ</option>
+                <option value="ESTERILIZACION">ESTERILIZACIÓN</option>
+                <option value="GABINETE">GABINETE</option>
+                <option value="INCUBADORA">INCUBADORA</option>
+                <option value="MEDICIONES">MEDICIONES</option>
+                <option value="OPTICA">ÓPTICA</option>
+                <option value="PRESION">PRESIÓN</option>
+                <option value="REFRIGERACION">REFRIGERACIÓN</option>
+                <option value="RX">RAYOS X (RX)</option>
+                <option value="SELLADORA">SELLADORA</option>
+                <option value="TRASLADORAS">TRASLADORAS</option>
               </select>
             </div>
 
-            <!-- Código de Inventario / Origen -->
-            <div class="form-group" style="grid-column: span 2;">
-              <label class="form-label" for="ne-codigo">Código Patrimonial / Interno (Opcional):</label>
-              <input type="text" id="ne-codigo" class="form-control" placeholder="Ej: 104829, INV-2026-001..." autocomplete="off">
+            <!-- Código Patrimonial / Origen -->
+            <div class="form-group">
+              <label class="form-label" for="ne-codigo">Código de Origen (Opcional):</label>
+              <input type="text" id="ne-codigo" class="form-control" placeholder="Ej: 104829" autocomplete="off">
             </div>
 
             <!-- Detalles u Observaciones Técnicas -->
-            <div class="form-group" style="grid-column: span 2;">
+            <div class="form-group" style="grid-column: 1 / -1;">
               <label class="form-label" for="ne-detalles">Detalles Técnicos u Observaciones:</label>
               <textarea id="ne-detalles" class="form-control" rows="2" placeholder="Accesorios incluidos, voltaje, requerimientos de instalación o notas técnicas adicionales..."></textarea>
             </div>
@@ -3375,7 +3470,7 @@
             <button type="button" class="btn btn-subtle" onclick="app.closeNewEquipmentModal()">Cancelar</button>
             <button type="submit" id="btn-submit-nuevo-equipo" class="btn btn-primary" style="display: inline-flex; align-items: center; gap: 6px;">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg>
-              Guardar Equipo en Catálogo
+              <span id="btn-submit-nuevo-equipo-label">Guardar Equipo en Catálogo</span>
             </button>
           </div>
         </form>

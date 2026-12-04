@@ -42,6 +42,12 @@ const app = {
   profileSignaturePad: null,
   profilePendingSignature: null,
 
+  // Estado para Catálogo de Equipos y Ficha Desplegable
+  currentEquiposTab: "catalogo",
+  equiposCatalogData: [],
+  expandedEquiposIds: new Set(),
+  equiposAllExpanded: false,
+
   // Catálogo Oficial de 50 Servicios Clínicos y Unidades Hospitalarias
   serviciosClinicosOficiales: [
     "ABASTECIMIENTO",
@@ -307,10 +313,10 @@ const app = {
       try {
         this.currentAppVersion = window.AndroidBridge.getAppVersionName();
       } catch (e) {
-        this.currentAppVersion = "1.12.9";
+        this.currentAppVersion = "1.12.10";
       }
     } else {
-      this.currentAppVersion = "1.12.9";
+      this.currentAppVersion = "1.12.10";
     }
 
     setTimeout(() => {
@@ -455,20 +461,31 @@ const app = {
     }
   },
 
-  searchEquiposOffline(query) {
+  searchEquiposOffline(query, estadoFilter = "", ubicacionFilter = "") {
     if (!this.equiposBase || this.equiposBase.length === 0) return [];
-    const q = query.toLowerCase().trim();
+    const q = (query || "").toLowerCase().trim();
+    const est = (estadoFilter || "").toLowerCase().trim();
+    const ubi = (ubicacionFilter || "").toLowerCase().trim();
     const results = [];
     for (let i = 0; i < this.equiposBase.length; i++) {
       const eq = this.equiposBase[i];
-      if (
+      if (est && (eq.estado || "").toLowerCase().trim() !== est) continue;
+      if (ubi && (eq.ubicacion || "").toLowerCase().trim() !== ubi) continue;
+      const matchesQ = !q || (
         (eq.nombre && eq.nombre.toLowerCase().includes(q)) ||
         (eq.serie && eq.serie.toLowerCase().includes(q)) ||
         (eq.marca && eq.marca.toLowerCase().includes(q)) ||
-        (eq.modelo && eq.modelo.toLowerCase().includes(q))
-      ) {
+        (eq.modelo && eq.modelo.toLowerCase().includes(q)) ||
+        (eq.inventario && String(eq.inventario).toLowerCase().includes(q)) ||
+        (eq.ubicacion && eq.ubicacion.toLowerCase().includes(q)) ||
+        (eq.licitacion && eq.licitacion.toLowerCase().includes(q)) ||
+        (eq.orden_compra && eq.orden_compra.toLowerCase().includes(q)) ||
+        (eq.proveedor && eq.proveedor.toLowerCase().includes(q)) ||
+        (eq.rut_proveedor && eq.rut_proveedor.toLowerCase().includes(q))
+      );
+      if (matchesQ) {
         results.push(eq);
-        if (results.length >= 15) break;
+        if (results.length >= 100) break;
       }
     }
     return results;
@@ -3314,62 +3331,322 @@ const app = {
   },
 
   /* ==========================================================================
-     CATÁLOGO GENERAL DE EQUIPOS (2.553)
+     CATÁLOGO GENERAL DE EQUIPOS (2.553) Y FICHA TÉCNICA DESPLEGABLE
      ========================================================================== */
+  getEstadoBadgeClass(estado) {
+    const e = (estado || "Operativo").toLowerCase().trim();
+    if (e === "operativo") return "badge-success";
+    if (e.includes("fuera de servicio") || e.includes("dañ") || e.includes("malo")) return "badge-danger";
+    if (e.includes("mantenci") || e.includes("repuesto") || e.includes("espera") || e.includes("observaci")) return "badge-warning";
+    return "badge-neutral";
+  },
+
+  populateEquiposFilterUbicacion() {
+    const sel = document.getElementById("equipos-filter-ubicacion");
+    if (!sel || sel.options.length > 1) return;
+    sel.innerHTML = '<option value="">Todas las Ubicaciones (Servicios)</option>';
+    (this.serviciosClinicosOficiales || []).forEach((u) => {
+      const opt = document.createElement("option");
+      opt.value = u;
+      opt.textContent = u;
+      sel.appendChild(opt);
+    });
+  },
+
+  switchEquiposTab(tab) {
+    this.currentEquiposTab = tab === "listado" ? "listado" : "catalogo";
+    const btnCatalogo = document.getElementById("btn-equipos-subnav-catalogo");
+    const btnListado = document.getElementById("btn-equipos-subnav-listado");
+    const divCatalogo = document.getElementById("equipos-tab-catalogo");
+    const divListado = document.getElementById("equipos-tab-listado");
+    const btnExpandAll = document.getElementById("btn-equipos-expand-all");
+
+    if (btnCatalogo) btnCatalogo.classList.toggle("active", this.currentEquiposTab === "catalogo");
+    if (btnListado) btnListado.classList.toggle("active", this.currentEquiposTab === "listado");
+    if (divCatalogo) divCatalogo.style.display = this.currentEquiposTab === "catalogo" ? "block" : "none";
+    if (divListado) divListado.style.display = this.currentEquiposTab === "listado" ? "block" : "none";
+    if (btnExpandAll) btnExpandAll.style.display = this.currentEquiposTab === "catalogo" ? "inline-flex" : "none";
+
+    this.renderEquiposViews(this.equiposCatalogData || []);
+  },
+
+  onEquiposFilterChange() {
+    const q = (document.getElementById("equipos-catalog-search")?.value || "").trim();
+    this.loadEquiposCatalog(q);
+  },
+
+  _renderEquipoFichaListHTML(eq) {
+    const fields = [
+      { label: "Nombre", val: eq.nombre },
+      { label: "Marca", val: eq.marca },
+      { label: "Modelo", val: eq.modelo },
+      { label: "Serie", val: eq.serie || "S/N", mono: true },
+      { label: "Inventario", val: eq.inventario, mono: true },
+      { label: "Fecha de Fabricación", val: eq.fecha_fabricacion },
+      { label: "Licitación", val: eq.licitacion },
+      { label: "Orden de Compra", val: eq.orden_compra },
+      { label: "Proveedor", val: eq.proveedor },
+      { label: "RUT del Proveedor", val: eq.rut_proveedor, mono: true },
+      { label: "Garantía", val: eq.garantia },
+      { label: "Estado del Equipo", val: eq.estado || "Operativo", isEstado: true },
+      { label: "Ubicación (Servicio)", val: eq.ubicacion, isUbicacion: true }
+    ];
+
+    if (eq.detalles && String(eq.detalles).trim()) {
+      fields.push({ label: "Detalles Técnicos", val: eq.detalles, fullWidth: true });
+    }
+
+    const itemsHtml = fields.map((f) => {
+      const hasVal = f.val !== null && f.val !== undefined && String(f.val).trim() !== "";
+      const safeVal = hasVal ? this.escapeHtml(String(f.val)) : "Sin registrar";
+      let contentHtml = "";
+
+      if (f.isEstado) {
+        const badgeCls = this.getEstadoBadgeClass(f.val);
+        contentHtml = `<span class="badge ${badgeCls}" style="align-self: flex-start; font-weight: 700;">${safeVal}</span>`;
+      } else if (f.isUbicacion && hasVal) {
+        contentHtml = `<span class="equipo-ficha-item-value" style="color: var(--primary);">${safeVal}</span>`;
+      } else if (f.mono && hasVal) {
+        contentHtml = `<span class="equipo-ficha-item-value" style="font-family: var(--font-mono);">${safeVal}</span>`;
+      } else {
+        contentHtml = `<span class="equipo-ficha-item-value${hasVal ? "" : " is-empty"}">${safeVal}</span>`;
+      }
+
+      const styleExtra = f.fullWidth ? ' style="grid-column: 1 / -1;"' : "";
+      return `
+        <li class="equipo-ficha-item"${styleExtra}>
+          <span class="equipo-ficha-item-label">${f.label}</span>
+          ${contentHtml}
+        </li>
+      `;
+    }).join("");
+
+    return `<ul class="equipo-ficha-list">${itemsHtml}</ul>`;
+  },
+
+  toggleEquipoFicha(idEquipo, evt) {
+    if (evt) evt.stopPropagation();
+    const numId = Number(idEquipo);
+    if (this.expandedEquiposIds.has(numId)) {
+      this.expandedEquiposIds.delete(numId);
+    } else {
+      this.expandedEquiposIds.add(numId);
+    }
+    const detailRow = document.getElementById(`equipo-detail-row-${numId}`);
+    const mainRow = document.getElementById(`equipo-main-row-${numId}`);
+    const btnToggle = document.getElementById(`btn-toggle-ficha-${numId}`);
+    const isExpanded = this.expandedEquiposIds.has(numId);
+
+    if (detailRow) detailRow.style.display = isExpanded ? "table-row" : "none";
+    if (mainRow) mainRow.classList.toggle("is-expanded", isExpanded);
+    if (btnToggle) {
+      btnToggle.innerHTML = isExpanded ? "▲ Ocultar Datos" : "▼ Ver Datos";
+      btnToggle.classList.toggle("btn-primary", isExpanded);
+      btnToggle.classList.toggle("btn-outline", !isExpanded);
+    }
+    this.syncExpandAllEquiposLabel();
+  },
+
+  toggleAllEquiposFichas() {
+    const data = this.equiposCatalogData || [];
+    if (data.length === 0) return;
+
+    const allCurrentlyExpanded = data.every((eq) => this.expandedEquiposIds.has(Number(eq.id_equipo)));
+    if (allCurrentlyExpanded) {
+      this.expandedEquiposIds.clear();
+      this.equiposAllExpanded = false;
+    } else {
+      data.forEach((eq) => this.expandedEquiposIds.add(Number(eq.id_equipo)));
+      this.equiposAllExpanded = true;
+    }
+    this.renderEquiposViews(data);
+  },
+
+  syncExpandAllEquiposLabel() {
+    const label = document.getElementById("btn-equipos-expand-all-label");
+    if (!label) return;
+    const data = this.equiposCatalogData || [];
+    const allExpanded = data.length > 0 && data.every((eq) => this.expandedEquiposIds.has(Number(eq.id_equipo)));
+    label.textContent = allExpanded ? "Contraer Todas las Fichas" : "Desplegar Todas las Fichas";
+  },
+
   async loadEquiposCatalog(q = "") {
     try {
+      this.populateEquiposFilterUbicacion();
+      const searchVal = (q !== undefined && q !== null && q !== "")
+        ? q
+        : (document.getElementById("equipos-catalog-search")?.value || "").trim();
+      const estadoFilter = (document.getElementById("equipos-filter-estado")?.value || "").trim();
+      const ubicacionFilter = (document.getElementById("equipos-filter-ubicacion")?.value || "").trim();
+
       let data = [];
       try {
-        const res = await fetch(`/api/equipos?limit=50&q=${encodeURIComponent(q)}`);
+        const params = new URLSearchParams();
+        params.set("limit", "100");
+        if (searchVal) params.set("q", searchVal);
+        if (estadoFilter) params.set("estado", estadoFilter);
+        if (ubicacionFilter) params.set("ubicacion", ubicacionFilter);
+
+        const res = await fetch(`/api/equipos?${params.toString()}`);
         if (res.ok) {
           data = await res.json();
         } else {
           throw new Error("Error en respuesta de /api/equipos");
         }
       } catch (netErr) {
-        data = this.searchEquiposOffline(q);
+        data = this.searchEquiposOffline(searchVal, estadoFilter, ubicacionFilter);
       }
+
+      this.equiposCatalogData = data;
 
       const totalEl = document.getElementById("equipos-catalog-total");
       if (totalEl && this.equiposBase && this.equiposBase.length > 0) {
         totalEl.textContent = this.equiposBase.length.toLocaleString();
       }
 
-      const tbody = document.getElementById("equipos-catalog-tbody");
-      tbody.innerHTML = "";
-
-      if (data.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="8" style="text-align:center; padding:1.5rem; color:var(--text-tertiary);">No se encontraron equipos médicos coincidentes.</td></tr>`;
-        return;
-      }
-
-      data.forEach((eq) => {
-        const tr = document.createElement("tr");
-        tr.innerHTML = `
-          <td><strong>#${eq.id_equipo}</strong></td>
-          <td><strong>${eq.nombre}</strong></td>
-          <td>${eq.marca || "-"}</td>
-          <td>${eq.modelo || "-"}</td>
-          <td><code>${eq.serie || "S/N"}</code></td>
-          <td><span class="badge badge-tecnico">${eq.categoria || "GENERAL"}</span></td>
-          <td><span class="badge badge-success">${eq.estado || "Operativo"}</span></td>
-          <td class="col-actions">
-            <button class="btn btn-primary btn-sm" onclick='app.jumpToChequeoWithEquipo(${JSON.stringify(eq)})' title="Iniciar chequeo técnico de este equipo">
-              Hacer Chequeo
-            </button>
-          </td>
-        `;
-        tbody.appendChild(tr);
-      });
+      this.renderEquiposViews(data);
     } catch (e) {
       console.error("Error al cargar catálogo de equipos:", e);
     }
+  },
+
+  renderEquiposViews(data) {
+    const tbody = document.getElementById("equipos-catalog-tbody");
+    const listadoCont = document.getElementById("equipos-listado-container");
+    const listadoCount = document.getElementById("equipos-listado-count");
+
+    if (listadoCount) {
+      listadoCount.textContent = `${data.length} equipo${data.length === 1 ? "" : "s"} mostrado${data.length === 1 ? "" : "s"}`;
+    }
+
+    if (tbody) {
+      tbody.innerHTML = "";
+      if (data.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="9" style="text-align:center; padding:1.5rem; color:var(--text-tertiary);">No se encontraron equipos médicos coincidentes.</td></tr>`;
+      } else {
+        data.forEach((eq) => {
+          const idEq = Number(eq.id_equipo);
+          const isExpanded = this.expandedEquiposIds.has(idEq);
+          const estadoTxt = eq.estado || "Operativo";
+          const badgeCls = this.getEstadoBadgeClass(estadoTxt);
+
+          const tr = document.createElement("tr");
+          tr.id = `equipo-main-row-${idEq}`;
+          tr.className = `equipo-row-main${isExpanded ? " is-expanded" : ""}`;
+          tr.onclick = () => this.toggleEquipoFicha(idEq);
+          tr.innerHTML = `
+            <td><strong>#${idEq}</strong></td>
+            <td>
+              <strong>${this.escapeHtml(eq.nombre || "")}</strong>
+              <div style="font-size: 0.7rem; color: var(--text-tertiary);">${this.escapeHtml(eq.categoria || "GENERAL")}</div>
+            </td>
+            <td>${this.escapeHtml(eq.marca || "-")}</td>
+            <td>${this.escapeHtml(eq.modelo || "-")}</td>
+            <td><code>${this.escapeHtml(eq.serie || "S/N")}</code></td>
+            <td>${eq.inventario ? `<code>${this.escapeHtml(eq.inventario)}</code>` : `<span style="color:var(--text-tertiary);">-</span>`}</td>
+            <td>${eq.ubicacion ? `<span style="font-weight:600; color:var(--primary); font-size:0.78rem;">${this.escapeHtml(eq.ubicacion)}</span>` : `<span style="color:var(--text-tertiary); font-size:0.78rem;">Sin asignar</span>`}</td>
+            <td><span class="badge ${badgeCls}">${this.escapeHtml(estadoTxt)}</span></td>
+            <td class="col-actions" onclick="event.stopPropagation()">
+              <div class="action-buttons-group">
+                <button type="button" id="btn-toggle-ficha-${idEq}" class="btn ${isExpanded ? "btn-primary" : "btn-outline"} btn-sm" onclick="app.toggleEquipoFicha(${idEq}, event)" title="Desplegar pestaña con datos completos del equipo">
+                  ${isExpanded ? "▲ Ocultar Datos" : "▼ Ver Datos"}
+                </button>
+                <button type="button" class="btn btn-outline btn-sm" onclick="app.openEditEquipmentModal(${idEq})" title="Editar datos del equipo">
+                  ✏️ Editar
+                </button>
+                <button type="button" class="btn btn-primary btn-sm" onclick="app.jumpToChequeoWithEquipoById(${idEq})" title="Iniciar chequeo técnico de este equipo">
+                  Chequeo
+                </button>
+              </div>
+            </td>
+          `;
+          tbody.appendChild(tr);
+
+          // Fila desplegable con el listado completo de atributos del equipo
+          const detailTr = document.createElement("tr");
+          detailTr.id = `equipo-detail-row-${idEq}`;
+          detailTr.className = "equipo-detail-row";
+          detailTr.style.display = isExpanded ? "table-row" : "none";
+          detailTr.innerHTML = `
+            <td colspan="9">
+              <div class="equipo-ficha-panel">
+                <div class="equipo-ficha-header">
+                  <div class="equipo-ficha-title">
+                    <span>📋 Ficha de Datos del Equipo #${idEq}:</span>
+                    <span style="color: var(--primary);">${this.escapeHtml(eq.nombre || "")}</span>
+                    <span class="badge ${badgeCls}">${this.escapeHtml(estadoTxt)}</span>
+                  </div>
+                  <div style="display: flex; gap: 0.4rem; flex-wrap: wrap;">
+                    <button type="button" class="btn btn-outline btn-sm" onclick="app.openEditEquipmentModal(${idEq})">
+                      ✏️ Editar Datos
+                    </button>
+                    <button type="button" class="btn btn-primary btn-sm" onclick="app.jumpToChequeoWithEquipoById(${idEq})">
+                      Hacer Chequeo
+                    </button>
+                    <button type="button" class="btn btn-subtle btn-sm" onclick="app.toggleEquipoFicha(${idEq}, event)">
+                      ▲ Cerrar
+                    </button>
+                  </div>
+                </div>
+                ${this._renderEquipoFichaListHTML(eq)}
+              </div>
+            </td>
+          `;
+          tbody.appendChild(detailTr);
+        });
+      }
+    }
+
+    if (listadoCont) {
+      listadoCont.innerHTML = "";
+      if (data.length === 0) {
+        listadoCont.innerHTML = `<div style="text-align:center; padding:1.5rem; color:var(--text-tertiary);">No se encontraron equipos médicos coincidentes.</div>`;
+      } else {
+        data.forEach((eq) => {
+          const idEq = Number(eq.id_equipo);
+          const estadoTxt = eq.estado || "Operativo";
+          const badgeCls = this.getEstadoBadgeClass(estadoTxt);
+          const card = document.createElement("div");
+          card.className = "equipos-listado-card";
+          card.innerHTML = `
+            <div class="equipo-ficha-header">
+              <div class="equipo-ficha-title">
+                <span class="badge badge-tecnico">#${idEq}</span>
+                <span>${this.escapeHtml(eq.nombre || "")}</span>
+                <span class="badge ${badgeCls}">${this.escapeHtml(estadoTxt)}</span>
+                ${eq.ubicacion ? `<span class="badge badge-ingeniero">📍 ${this.escapeHtml(eq.ubicacion)}</span>` : ""}
+              </div>
+              <div style="display: flex; gap: 0.4rem; flex-wrap: wrap;">
+                <button type="button" class="btn btn-outline btn-sm" onclick="app.openEditEquipmentModal(${idEq})">
+                  ✏️ Editar Datos
+                </button>
+                <button type="button" class="btn btn-primary btn-sm" onclick="app.jumpToChequeoWithEquipoById(${idEq})">
+                  Hacer Chequeo
+                </button>
+              </div>
+            </div>
+            ${this._renderEquipoFichaListHTML(eq)}
+          `;
+          listadoCont.appendChild(card);
+        });
+      }
+    }
+
+    this.syncExpandAllEquiposLabel();
   },
 
   searchCatalogDebounced() {
     clearTimeout(this.debounceTimers.catalog);
     const q = document.getElementById("equipos-catalog-search").value.trim();
     this.debounceTimers.catalog = setTimeout(() => this.loadEquiposCatalog(q), 300);
+  },
+
+  jumpToChequeoWithEquipoById(idEquipo) {
+    const eq = (this.equiposCatalogData || []).find((item) => Number(item.id_equipo) === Number(idEquipo))
+      || (this.equiposBase || []).find((item) => Number(item.id_equipo) === Number(idEquipo));
+    if (eq) {
+      this.jumpToChequeoWithEquipo(eq);
+    }
   },
 
   jumpToChequeoWithEquipo(eq) {
@@ -3379,15 +3656,9 @@ const app = {
   },
 
   /* ==========================================================================
-     CREACIÓN DE NUEVOS EQUIPOS MÉDICOS
+     CREACIÓN Y EDICIÓN DE EQUIPOS MÉDICOS
      ========================================================================== */
-  openNewEquipmentModal() {
-    const modal = document.getElementById("modal-nuevo-equipo");
-    if (!modal) return;
-    const form = document.getElementById("form-nuevo-equipo");
-    if (form) form.reset();
-
-    // Rellenar selector de ubicación con las unidades hospitalarias oficiales
+  _ensureModalUbicacionOptions() {
     const selUbicacion = document.getElementById("ne-ubicacion");
     if (selUbicacion && selUbicacion.options.length <= 1) {
       selUbicacion.innerHTML = '<option value="">Seleccionar Unidad Hospitalaria...</option>';
@@ -3399,6 +3670,109 @@ const app = {
         selUbicacion.appendChild(opt);
       });
     }
+  },
+
+  openNewEquipmentModal() {
+    const modal = document.getElementById("modal-nuevo-equipo");
+    if (!modal) return;
+    const form = document.getElementById("form-nuevo-equipo");
+    if (form) form.reset();
+
+    const idInput = document.getElementById("ne-id-equipo");
+    if (idInput) idInput.value = "";
+
+    const tituloEl = document.getElementById("modal-equipo-titulo");
+    const subtituloEl = document.getElementById("modal-equipo-subtitulo");
+    const btnLabelEl = document.getElementById("btn-submit-nuevo-equipo-label");
+    if (tituloEl) tituloEl.textContent = "Registrar Nuevo Equipo Médico";
+    if (subtituloEl) subtituloEl.textContent = "Incorporar equipamiento clínico al inventario maestro hospitalario";
+    if (btnLabelEl) btnLabelEl.textContent = "Guardar Equipo en Catálogo";
+
+    this._ensureModalUbicacionOptions();
+
+    modal.classList.add("active");
+    setTimeout(() => {
+      const input = document.getElementById("ne-nombre");
+      if (input) input.focus();
+    }, 100);
+  },
+
+  async openEditEquipmentModal(idEquipo) {
+    const modal = document.getElementById("modal-nuevo-equipo");
+    if (!modal) return;
+
+    let eq = (this.equiposCatalogData || []).find((item) => Number(item.id_equipo) === Number(idEquipo))
+      || (this.equiposBase || []).find((item) => Number(item.id_equipo) === Number(idEquipo));
+
+    try {
+      const res = await fetch(`/api/equipos/${idEquipo}`);
+      if (res.ok) {
+        eq = await res.json();
+      }
+    } catch (_) {
+      // Usar datos locales en caso de no haber conexión
+    }
+
+    if (!eq) {
+      this.showToast("No se encontró el equipo seleccionado.", "error");
+      return;
+    }
+
+    const form = document.getElementById("form-nuevo-equipo");
+    if (form) form.reset();
+    this._ensureModalUbicacionOptions();
+
+    const setVal = (id, val) => {
+      const el = document.getElementById(id);
+      if (el) el.value = val !== null && val !== undefined ? String(val) : "";
+    };
+
+    setVal("ne-id-equipo", eq.id_equipo);
+    setVal("ne-nombre", eq.nombre || "");
+    setVal("ne-marca", eq.marca || "");
+    setVal("ne-modelo", eq.modelo || "");
+    setVal("ne-serie", eq.serie || "");
+    setVal("ne-inventario", eq.inventario || "");
+    setVal("ne-fecha-fabricacion", eq.fecha_fabricacion || "");
+    setVal("ne-licitacion", eq.licitacion || "");
+    setVal("ne-orden-compra", eq.orden_compra || "");
+    setVal("ne-proveedor", eq.proveedor || "");
+    setVal("ne-rut-proveedor", eq.rut_proveedor || "");
+    setVal("ne-garantia", eq.garantia || "");
+    setVal("ne-categoria", eq.categoria || "GENERAL");
+    setVal("ne-codigo", eq.codigo_origen || "");
+    setVal("ne-detalles", eq.detalles || "");
+
+    const selEstado = document.getElementById("ne-estado");
+    if (selEstado) {
+      const targetEstado = eq.estado || "Operativo";
+      if (![...selEstado.options].some((o) => o.value === targetEstado)) {
+        const opt = document.createElement("option");
+        opt.value = targetEstado;
+        opt.textContent = targetEstado;
+        selEstado.appendChild(opt);
+      }
+      selEstado.value = targetEstado;
+    }
+
+    const selUbicacion = document.getElementById("ne-ubicacion");
+    if (selUbicacion) {
+      const targetUbi = eq.ubicacion || "";
+      if (targetUbi && ![...selUbicacion.options].some((o) => o.value === targetUbi)) {
+        const opt = document.createElement("option");
+        opt.value = targetUbi;
+        opt.textContent = targetUbi;
+        selUbicacion.appendChild(opt);
+      }
+      selUbicacion.value = targetUbi;
+    }
+
+    const tituloEl = document.getElementById("modal-equipo-titulo");
+    const subtituloEl = document.getElementById("modal-equipo-subtitulo");
+    const btnLabelEl = document.getElementById("btn-submit-nuevo-equipo-label");
+    if (tituloEl) tituloEl.textContent = `Editar Datos del Equipo #${eq.id_equipo}`;
+    if (subtituloEl) subtituloEl.textContent = "Actualizar ficha técnica, proveedor, garantía, estado y ubicación";
+    if (btnLabelEl) btnLabelEl.textContent = "Guardar Cambios";
 
     modal.classList.add("active");
     setTimeout(() => {
@@ -3422,16 +3796,29 @@ const app = {
       Guardando...
     `;
 
-    const nombre = document.getElementById("ne-nombre").value.trim();
-    const marca = document.getElementById("ne-marca").value.trim();
-    const modelo = document.getElementById("ne-modelo").value.trim();
-    const serie = document.getElementById("ne-serie").value.trim() || "S/N";
-    const categoria = document.getElementById("ne-categoria").value || "GENERAL";
-    const ubicacion = document.getElementById("ne-ubicacion").value || "";
-    const estado = document.getElementById("ne-estado").value || "Operativo";
-    const codigoRaw = document.getElementById("ne-codigo").value.trim();
+    const idEquipoEditRaw = (document.getElementById("ne-id-equipo")?.value || "").trim();
+    const isEdit = idEquipoEditRaw !== "";
+    const idEquipoEdit = isEdit ? parseInt(idEquipoEditRaw, 10) : null;
+
+    const getVal = (id) => (document.getElementById(id)?.value || "").trim();
+
+    const nombre = getVal("ne-nombre");
+    const marca = getVal("ne-marca");
+    const modelo = getVal("ne-modelo");
+    const serie = getVal("ne-serie") || "S/N";
+    const inventario = getVal("ne-inventario");
+    const fecha_fabricacion = getVal("ne-fecha-fabricacion");
+    const licitacion = getVal("ne-licitacion");
+    const orden_compra = getVal("ne-orden-compra");
+    const proveedor = getVal("ne-proveedor");
+    const rut_proveedor = getVal("ne-rut-proveedor");
+    const garantia = getVal("ne-garantia");
+    const categoria = getVal("ne-categoria") || "GENERAL";
+    const ubicacion = getVal("ne-ubicacion") || "";
+    const estado = getVal("ne-estado") || "Operativo";
+    const codigoRaw = getVal("ne-codigo");
     const codigo_origen = codigoRaw ? parseInt(codigoRaw, 10) || null : null;
-    const detalles = document.getElementById("ne-detalles").value.trim();
+    const detalles = getVal("ne-detalles");
 
     if (!nombre) {
       this.showToast("El nombre del equipo es obligatorio.", "warning");
@@ -3445,6 +3832,13 @@ const app = {
       marca,
       modelo,
       serie,
+      inventario,
+      fecha_fabricacion,
+      licitacion,
+      orden_compra,
+      proveedor,
+      rut_proveedor,
+      garantia,
       categoria,
       estado,
       ubicacion,
@@ -3452,43 +3846,55 @@ const app = {
       detalles
     };
 
-    let equipoCreado = null;
+    let equipoGuardado = null;
     try {
       try {
-        const res = await fetch("/api/equipos", {
-          method: "POST",
+        const url = isEdit ? `/api/equipos/${idEquipoEdit}` : "/api/equipos";
+        const method = isEdit ? "PUT" : "POST";
+        const res = await fetch(url, {
+          method,
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload)
         });
 
         if (res.ok) {
-          equipoCreado = await res.json();
+          equipoGuardado = await res.json();
         } else {
           const err = await res.json().catch(() => ({}));
-          throw new Error(err.detail || "Error del servidor al registrar equipo");
+          throw new Error(err.detail || "Error del servidor al guardar equipo");
         }
       } catch (netErr) {
-        // Modo offline / fallo de conexión: crear localmente
-        console.warn("Registrando equipo en modo local:", netErr);
-        const tempId = Date.now();
-        equipoCreado = {
-          id_equipo: tempId,
-          ...payload
-        };
-        // Guardar en caché personalizada para persistir offline
-        const cachedCustom = JSON.parse(localStorage.getItem("eemm_custom_equipos") || "[]");
-        cachedCustom.unshift(equipoCreado);
-        localStorage.setItem("eemm_custom_equipos", JSON.stringify(cachedCustom));
-        this.showToast("Equipo guardado localmente (Modo sin conexión).", "info");
+        if (isEdit) {
+          console.warn("Actualizando equipo en memoria local:", netErr);
+          equipoGuardado = { id_equipo: idEquipoEdit, ...payload };
+          this.showToast("Cambios aplicados en vista local (sin conexión).", "info");
+        } else {
+          // Modo offline / fallo de conexión: crear localmente
+          console.warn("Registrando equipo en modo local:", netErr);
+          const tempId = Date.now();
+          equipoGuardado = {
+            id_equipo: tempId,
+            ...payload
+          };
+          const cachedCustom = JSON.parse(localStorage.getItem("eemm_custom_equipos") || "[]");
+          cachedCustom.unshift(equipoGuardado);
+          localStorage.setItem("eemm_custom_equipos", JSON.stringify(cachedCustom));
+          this.showToast("Equipo guardado localmente (Modo sin conexión).", "info");
+        }
       }
 
-      // Incorporar inmediatamente al catálogo en memoria para autocompletado y búsqueda
       if (!this.equiposBase) this.equiposBase = [];
-      this.equiposBase.unshift(equipoCreado);
+      if (isEdit) {
+        const idxBase = this.equiposBase.findIndex((item) => Number(item.id_equipo) === Number(idEquipoEdit));
+        if (idxBase !== -1) this.equiposBase[idxBase] = { ...this.equiposBase[idxBase], ...equipoGuardado };
+        this.expandedEquiposIds.add(Number(idEquipoEdit));
+      } else {
+        this.equiposBase.unshift(equipoGuardado);
+      }
 
-      // Si estamos en la vista de catálogo, refrescar la tabla
+      // Si estamos en la vista de catálogo, refrescar la tabla y el listado
       if (this.activeTab === "equipos") {
-        this.loadEquiposCatalog();
+        await this.loadEquiposCatalog();
       }
 
       // Actualizar contadores si están en pantalla
@@ -3498,18 +3904,22 @@ const app = {
       }
 
       this.closeNewEquipmentModal();
-      this.showToast(`¡Equipo "${nombre}" registrado con éxito!`, "success");
+      this.showToast(
+        isEdit ? `¡Datos de "${nombre}" actualizados con éxito!` : `¡Equipo "${nombre}" registrado con éxito!`,
+        "success"
+      );
 
-      // Preguntar o dar opción de realizar chequeo preventivo inmediato
-      setTimeout(() => {
-        if (confirm(`¿Deseas realizar un chequeo preventivo inmediato a "${nombre}" (Serie: ${serie})?`)) {
-          this.jumpToChequeoWithEquipo(equipoCreado);
-        }
-      }, 350);
+      if (!isEdit) {
+        setTimeout(() => {
+          if (confirm(`¿Deseas realizar un chequeo preventivo inmediato a "${nombre}" (Serie: ${serie})?`)) {
+            this.jumpToChequeoWithEquipo(equipoGuardado);
+          }
+        }, 350);
+      }
 
     } catch (err) {
       console.error("Error al guardar equipo:", err);
-      this.showToast(err.message || "Error al registrar el equipo médico.", "error");
+      this.showToast(err.message || "Error al guardar el equipo médico.", "error");
     } finally {
       btn.disabled = false;
       btn.innerHTML = originalText;
@@ -6641,13 +7051,17 @@ const app = {
       if (inputMarca && matched.marca) inputMarca.value = matched.marca;
       if (inputModelo && matched.modelo) inputModelo.value = matched.modelo;
       if (inputSerie && matched.serie) inputSerie.value = matched.serie;
-      if (inputInv && (matched.serie || matched.codigo_origen)) {
-        inputInv.value = matched.codigo_origen ? `INV-${matched.codigo_origen}` : matched.serie;
+      if (inputInv && (matched.inventario || matched.serie || matched.codigo_origen)) {
+        inputInv.value = matched.inventario || (matched.codigo_origen ? `INV-${matched.codigo_origen}` : matched.serie);
       }
-      if (inputAnio && matched.detalles) {
-        const matchAnio = String(matched.detalles).match(/Año\s*Fabricaci[oó]n:?\s*([0-9\-\/]{4,10})/i);
-        if (matchAnio && matchAnio[1]) {
-          inputAnio.value = matchAnio[1].trim();
+      if (inputAnio) {
+        if (matched.fecha_fabricacion) {
+          inputAnio.value = matched.fecha_fabricacion;
+        } else if (matched.detalles) {
+          const matchAnio = String(matched.detalles).match(/Año\s*Fabricaci[oó]n:?\s*([0-9\-\/]{4,10})/i);
+          if (matchAnio && matchAnio[1]) {
+            inputAnio.value = matchAnio[1].trim();
+          }
         }
       }
     }
@@ -8344,7 +8758,7 @@ const app = {
   /* ==========================================================================
      SISTEMA DE AUTO-ACTUALIZACIÓN DE LA APLICACIÓN (IN-APP UPDATER)
      ========================================================================== */
-  currentAppVersion: "1.12.9",
+  currentAppVersion: "1.12.10",
   pendingUpdateInfo: null,
   updateDownloading: false,
 

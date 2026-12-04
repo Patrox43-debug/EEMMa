@@ -790,6 +790,18 @@ code, kbd, samp, pre {
   border: 1px solid var(--warning-border);
 }
 
+.badge-danger {
+  background-color: var(--danger-subtle);
+  color: var(--danger);
+  border: 1px solid var(--danger-border);
+}
+
+.badge-neutral {
+  background-color: var(--bg-subtle);
+  color: var(--text-secondary);
+  border: 1px solid var(--border);
+}
+
 /* ==========================================================================
    MAIN LAYOUT & CARDS (Bento / Clean Panels)
    ========================================================================== */
@@ -3560,6 +3572,168 @@ select.form-control {
   letter-spacing: 0.03em;
   margin-bottom: 0.4rem;
 }
+
+/* ==========================================================================
+   FICHA DESPLEGABLE Y LISTADO DETALLADO DE EQUIPOS MÉDICOS
+   ========================================================================== */
+.equipos-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  align-items: center;
+  margin-bottom: 0.9rem;
+}
+
+.equipos-filter-bar .form-control {
+  width: auto;
+  min-width: 175px;
+  font-size: 0.82rem;
+}
+
+.equipo-row-main {
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.equipo-row-main.is-expanded td {
+  background-color: var(--primary-subtle) !important;
+  border-bottom-color: transparent;
+}
+
+.equipo-detail-row td {
+  padding: 0 !important;
+  background-color: var(--bg-subtle) !important;
+  border-bottom: 2px solid var(--primary-border) !important;
+}
+
+.equipo-detail-row:hover td {
+  background-color: var(--bg-subtle) !important;
+}
+
+.equipo-ficha-panel {
+  padding: 1rem 1.25rem;
+  border-left: 4px solid var(--primary);
+  background-color: var(--bg-surface);
+  margin: 0.55rem 0.75rem;
+  border-radius: var(--radius-lg);
+  border-top: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  box-shadow: var(--shadow-sm);
+  animation: slideDownResult 0.2s ease-out;
+}
+
+.equipo-ficha-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  padding-bottom: 0.75rem;
+  margin-bottom: 0.85rem;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.equipo-ficha-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.equipo-ficha-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 0.55rem 1rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.equipo-ficha-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0.5rem 0.7rem;
+  border-radius: var(--radius-md);
+  background-color: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+}
+
+.equipo-ficha-item-label {
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-tertiary);
+}
+
+.equipo-ficha-item-value {
+  font-size: 0.83rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  word-break: break-word;
+}
+
+.equipo-ficha-item-value.is-empty {
+  color: var(--text-tertiary);
+  font-weight: 400;
+  font-style: italic;
+}
+
+.equipo-ficha-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.85rem;
+  padding-top: 0.75rem;
+  border-top: 1px dashed var(--border);
+}
+
+.equipos-listado-tab-panel {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background-color: var(--bg-surface);
+  overflow: hidden;
+  animation: slideDownResult 0.2s ease-out;
+}
+
+.equipos-listado-card-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.85rem;
+  padding: 0.9rem;
+}
+
+.equipos-listado-card {
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--primary);
+  border-radius: var(--radius-lg);
+  background-color: var(--bg-surface);
+  padding: 0.9rem 1.05rem;
+  box-shadow: var(--shadow-xs, 0 1px 2px rgba(0,0,0,0.04));
+}
+
+@media (max-width: 768px) {
+  .equipo-ficha-panel {
+    margin: 0.35rem;
+    padding: 0.8rem;
+  }
+  .equipo-ficha-list {
+    grid-template-columns: 1fr;
+    gap: 0.45rem;
+  }
+  .equipos-filter-bar .form-control {
+    width: 100%;
+    min-width: 0;
+  }
+}
+
 
 
 

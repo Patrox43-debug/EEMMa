@@ -242,6 +242,13 @@ def ensure_db_initialized():
             marca TEXT,
             modelo TEXT,
             serie TEXT,
+            inventario TEXT,
+            fecha_fabricacion TEXT,
+            licitacion TEXT,
+            orden_compra TEXT,
+            proveedor TEXT,
+            rut_proveedor TEXT,
+            garantia TEXT,
             categoria TEXT,
             estado TEXT DEFAULT 'Operativo',
             ubicacion TEXT,
@@ -249,9 +256,24 @@ def ensure_db_initialized():
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP
         );
         """)
+        for alter_stmt in [
+            "ALTER TABLE equipos ADD COLUMN inventario TEXT;",
+            "ALTER TABLE equipos ADD COLUMN fecha_fabricacion TEXT;",
+            "ALTER TABLE equipos ADD COLUMN licitacion TEXT;",
+            "ALTER TABLE equipos ADD COLUMN orden_compra TEXT;",
+            "ALTER TABLE equipos ADD COLUMN proveedor TEXT;",
+            "ALTER TABLE equipos ADD COLUMN rut_proveedor TEXT;",
+            "ALTER TABLE equipos ADD COLUMN garantia TEXT;"
+        ]:
+            try:
+                cursor.execute(alter_stmt)
+            except Exception:
+                pass
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_equipos_nombre ON equipos(nombre);")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_equipos_serie ON equipos(serie);")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_equipos_categoria ON equipos(categoria);")
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_equipos_inventario ON equipos(inventario);")
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_equipos_ubicacion ON equipos(ubicacion);")
 
         # 3. Tabla registros
         cursor.execute("""
@@ -530,13 +552,13 @@ def get_app_version():
     Permite a la aplicación Android detectar versiones nuevas y descargarlas directamente.
     """
     return {
-        "version_name": "1.12.9",
-        "version_code": 38,
-        "release_tag": "v1.12.9",
-        "download_url": "https://github.com/Patrox43-debug/EEMMa/releases/download/v1.12.9/EEMM.apk",
+        "version_name": "1.12.10",
+        "version_code": 39,
+        "release_tag": "v1.12.10",
+        "download_url": "https://github.com/Patrox43-debug/EEMMa/releases/download/v1.12.10/EEMM.apk",
         "latest_url": "https://github.com/Patrox43-debug/EEMMa/releases/latest/download/EEMM.apk",
-        "notes": "• Corrección en actas de entrega: corrección ortográfica de 'Bomba de infusión de jeringa' y normalización de textos.\n• Endpoint de edición y corrección de actas de entrega.",
-        "published_at": "2026-11-20T09:15:00-03:00"
+        "notes": "• Catálogo de Equipos: pestaña desplegable con listado completo de datos (nombre, marca, modelo, serie, inventario, fecha de fabricación, licitación, orden de compra, proveedor, RUT proveedor, garantía, estado y ubicación).\n• Edición completa de ficha técnica de equipos desde el catálogo.",
+        "published_at": "2026-12-04T07:25:00-03:00"
     }
 
 def save_base64_image(data_uri: str, prefix: str) -> Optional[str]:
@@ -635,11 +657,36 @@ class EquipoCreate(BaseModel):
     marca: Optional[str] = ""
     modelo: Optional[str] = ""
     serie: Optional[str] = ""
+    inventario: Optional[str] = ""
+    fecha_fabricacion: Optional[str] = ""
+    licitacion: Optional[str] = ""
+    orden_compra: Optional[str] = ""
+    proveedor: Optional[str] = ""
+    rut_proveedor: Optional[str] = ""
+    garantia: Optional[str] = ""
     categoria: Optional[str] = "GENERAL"
     estado: Optional[str] = "Operativo"
     ubicacion: Optional[str] = ""
     codigo_origen: Optional[int] = None
     detalles: Optional[str] = ""
+
+class EquipoUpdate(BaseModel):
+    nombre: Optional[str] = None
+    marca: Optional[str] = None
+    modelo: Optional[str] = None
+    serie: Optional[str] = None
+    inventario: Optional[str] = None
+    fecha_fabricacion: Optional[str] = None
+    licitacion: Optional[str] = None
+    orden_compra: Optional[str] = None
+    proveedor: Optional[str] = None
+    rut_proveedor: Optional[str] = None
+    garantia: Optional[str] = None
+    categoria: Optional[str] = None
+    estado: Optional[str] = None
+    ubicacion: Optional[str] = None
+    codigo_origen: Optional[int] = None
+    detalles: Optional[str] = None
 
 class ChequeoCreate(BaseModel):
     usuario: str
@@ -1137,30 +1184,72 @@ async def import_database(file: UploadFile = File(...)):
                     pass
 
 # Rutas de Catálogos (Equipos y Unidades)
+EQUIPOS_SELECT_COLS = """
+    id_equipo, codigo_origen, nombre, marca, modelo, serie,
+    inventario, fecha_fabricacion, licitacion, orden_compra,
+    proveedor, rut_proveedor, garantia, categoria, estado,
+    ubicacion, detalles, created_at
+"""
+
 @app.get("/api/equipos")
-def get_equipos(q: Optional[str] = Query(None, description="Término de búsqueda"), limit: int = 50):
+def get_equipos(
+    q: Optional[str] = Query(None, description="Término de búsqueda"),
+    estado: Optional[str] = Query(None, description="Filtrar por estado operativo"),
+    ubicacion: Optional[str] = Query(None, description="Filtrar por servicio o ubicación"),
+    limit: int = 50
+):
     conn = get_db()
     cursor = conn.cursor()
+    conditions = []
+    params = []
+
     if q and q.strip():
         term = f"%{q.strip()}%"
-        cursor.execute("""
-            SELECT id_equipo, codigo_origen, nombre, marca, modelo, serie, categoria, estado, ubicacion, detalles
-            FROM equipos
-            WHERE nombre LIKE ? OR serie LIKE ? OR marca LIKE ? OR modelo LIKE ?
-            ORDER BY nombre ASC
-            LIMIT ?
-        """, (term, term, term, term, limit))
-    else:
-        cursor.execute("""
-            SELECT id_equipo, codigo_origen, nombre, marca, modelo, serie, categoria, estado, ubicacion, detalles
-            FROM equipos
-            ORDER BY id_equipo ASC
-            LIMIT ?
-        """, (limit,))
-    
+        conditions.append("""(
+            nombre LIKE ? OR serie LIKE ? OR marca LIKE ? OR modelo LIKE ?
+            OR COALESCE(inventario, '') LIKE ?
+            OR COALESCE(ubicacion, '') LIKE ?
+            OR COALESCE(licitacion, '') LIKE ?
+            OR COALESCE(orden_compra, '') LIKE ?
+            OR COALESCE(proveedor, '') LIKE ?
+            OR COALESCE(rut_proveedor, '') LIKE ?
+        )""")
+        params.extend([term] * 10)
+
+    if estado and estado.strip():
+        conditions.append("LOWER(TRIM(COALESCE(estado, ''))) = LOWER(TRIM(?))")
+        params.append(estado.strip())
+
+    if ubicacion and ubicacion.strip():
+        conditions.append("LOWER(TRIM(COALESCE(ubicacion, ''))) = LOWER(TRIM(?))")
+        params.append(ubicacion.strip())
+
+    where_sql = f"WHERE {' AND '.join(conditions)}" if conditions else ""
+    order_sql = "ORDER BY nombre ASC" if (q and q.strip()) else "ORDER BY id_equipo ASC"
+    params.append(max(1, min(limit, 5000)))
+
+    cursor.execute(f"""
+        SELECT {EQUIPOS_SELECT_COLS}
+        FROM equipos
+        {where_sql}
+        {order_sql}
+        LIMIT ?
+    """, tuple(params))
+
     equipos = [dict(row) for row in cursor.fetchall()]
     conn.close()
     return equipos
+
+@app.get("/api/equipos/{id_equipo}")
+def get_equipo_detail(id_equipo: int):
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute(f"SELECT {EQUIPOS_SELECT_COLS} FROM equipos WHERE id_equipo = ?", (id_equipo,))
+    row = cursor.fetchone()
+    conn.close()
+    if not row:
+        raise HTTPException(status_code=404, detail="Equipo no encontrado")
+    return dict(row)
 
 @app.post("/api/equipos")
 def create_equipo(eq: EquipoCreate):
@@ -1171,27 +1260,105 @@ def create_equipo(eq: EquipoCreate):
     cursor = conn.cursor()
     try:
         cursor.execute("""
-            INSERT INTO equipos (codigo_origen, nombre, marca, modelo, serie, categoria, estado, ubicacion, detalles)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO equipos (
+                codigo_origen, nombre, marca, modelo, serie,
+                inventario, fecha_fabricacion, licitacion, orden_compra,
+                proveedor, rut_proveedor, garantia,
+                categoria, estado, ubicacion, detalles
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             eq.codigo_origen,
             eq.nombre.strip(),
             eq.marca.strip() if eq.marca else None,
             eq.modelo.strip() if eq.modelo else None,
             eq.serie.strip() if eq.serie else "S/N",
+            eq.inventario.strip() if eq.inventario else None,
+            eq.fecha_fabricacion.strip() if eq.fecha_fabricacion else None,
+            eq.licitacion.strip() if eq.licitacion else None,
+            eq.orden_compra.strip() if eq.orden_compra else None,
+            eq.proveedor.strip() if eq.proveedor else None,
+            eq.rut_proveedor.strip() if eq.rut_proveedor else None,
+            eq.garantia.strip() if eq.garantia else None,
             (eq.categoria or "GENERAL").strip().upper(),
-            eq.estado or "Operativo",
+            (eq.estado or "Operativo").strip(),
             eq.ubicacion.strip() if eq.ubicacion else None,
             eq.detalles.strip() if eq.detalles else None
         ))
         conn.commit()
         id_creado = cursor.lastrowid
-        cursor.execute("SELECT * FROM equipos WHERE id_equipo = ?", (id_creado,))
+        cursor.execute(f"SELECT {EQUIPOS_SELECT_COLS} FROM equipos WHERE id_equipo = ?", (id_creado,))
         nuevo = dict(cursor.fetchone())
         return nuevo
     except Exception as e:
         conn.rollback()
         raise HTTPException(status_code=500, detail=f"Error al registrar equipo: {str(e)}")
+    finally:
+        conn.close()
+
+@app.put("/api/equipos/{id_equipo}")
+def update_equipo(id_equipo: int, eq: EquipoUpdate):
+    conn = get_db()
+    cursor = conn.cursor()
+    try:
+        cursor.execute("SELECT * FROM equipos WHERE id_equipo = ?", (id_equipo,))
+        existing = cursor.fetchone()
+        if not existing:
+            raise HTTPException(status_code=404, detail="Equipo médico no encontrado.")
+
+        current = dict(existing)
+        payload = eq.model_dump(exclude_unset=True) if hasattr(eq, "model_dump") else eq.dict(exclude_unset=True)
+
+        if "nombre" in payload and (not payload["nombre"] or not str(payload["nombre"]).strip()):
+            raise HTTPException(status_code=400, detail="El nombre del equipo médico es obligatorio.")
+
+        def _clean_str(val):
+            if val is None:
+                return None
+            s = str(val).strip()
+            return s if s != "" else None
+
+        updated = {
+            "codigo_origen": payload["codigo_origen"] if "codigo_origen" in payload else current.get("codigo_origen"),
+            "nombre": str(payload["nombre"]).strip() if "nombre" in payload else current.get("nombre"),
+            "marca": _clean_str(payload["marca"]) if "marca" in payload else current.get("marca"),
+            "modelo": _clean_str(payload["modelo"]) if "modelo" in payload else current.get("modelo"),
+            "serie": (_clean_str(payload["serie"]) or "S/N") if "serie" in payload else current.get("serie"),
+            "inventario": _clean_str(payload["inventario"]) if "inventario" in payload else current.get("inventario"),
+            "fecha_fabricacion": _clean_str(payload["fecha_fabricacion"]) if "fecha_fabricacion" in payload else current.get("fecha_fabricacion"),
+            "licitacion": _clean_str(payload["licitacion"]) if "licitacion" in payload else current.get("licitacion"),
+            "orden_compra": _clean_str(payload["orden_compra"]) if "orden_compra" in payload else current.get("orden_compra"),
+            "proveedor": _clean_str(payload["proveedor"]) if "proveedor" in payload else current.get("proveedor"),
+            "rut_proveedor": _clean_str(payload["rut_proveedor"]) if "rut_proveedor" in payload else current.get("rut_proveedor"),
+            "garantia": _clean_str(payload["garantia"]) if "garantia" in payload else current.get("garantia"),
+            "categoria": (_clean_str(payload["categoria"]) or "GENERAL").upper() if "categoria" in payload else current.get("categoria"),
+            "estado": (_clean_str(payload["estado"]) or "Operativo") if "estado" in payload else current.get("estado"),
+            "ubicacion": _clean_str(payload["ubicacion"]) if "ubicacion" in payload else current.get("ubicacion"),
+            "detalles": _clean_str(payload["detalles"]) if "detalles" in payload else current.get("detalles"),
+        }
+
+        cursor.execute("""
+            UPDATE equipos
+            SET codigo_origen = ?, nombre = ?, marca = ?, modelo = ?, serie = ?,
+                inventario = ?, fecha_fabricacion = ?, licitacion = ?, orden_compra = ?,
+                proveedor = ?, rut_proveedor = ?, garantia = ?,
+                categoria = ?, estado = ?, ubicacion = ?, detalles = ?
+            WHERE id_equipo = ?
+        """, (
+            updated["codigo_origen"], updated["nombre"], updated["marca"], updated["modelo"], updated["serie"],
+            updated["inventario"], updated["fecha_fabricacion"], updated["licitacion"], updated["orden_compra"],
+            updated["proveedor"], updated["rut_proveedor"], updated["garantia"],
+            updated["categoria"], updated["estado"], updated["ubicacion"], updated["detalles"],
+            id_equipo
+        ))
+        conn.commit()
+        cursor.execute(f"SELECT {EQUIPOS_SELECT_COLS} FROM equipos WHERE id_equipo = ?", (id_equipo,))
+        return dict(cursor.fetchone())
+    except HTTPException:
+        raise
+    except Exception as e:
+        conn.rollback()
+        raise HTTPException(status_code=500, detail=f"Error al actualizar equipo: {str(e)}")
     finally:
         conn.close()
 
