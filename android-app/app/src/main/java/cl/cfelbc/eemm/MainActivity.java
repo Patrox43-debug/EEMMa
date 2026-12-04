@@ -727,9 +727,9 @@ public class MainActivity extends AppCompatActivity {
         public String getAppVersionName() {
             try {
                 android.content.pm.PackageInfo pInfo = getPackageManager().getPackageInfo(getPackageName(), 0);
-                return pInfo.versionName != null ? pInfo.versionName : "1.12.11";
+                return pInfo.versionName != null ? pInfo.versionName : "1.12.12";
             } catch (Exception e) {
-                return "1.12.11";
+                return "1.12.12";
             }
         }
 

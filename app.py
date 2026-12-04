@@ -27,6 +27,7 @@ from pydantic import BaseModel
 
 from pdf_generator import (
     generate_chequeo_pdf, generate_servicio_pdf, generate_entregas_pdf,
+    generate_entrega_accesorio_pdf,
     generate_entrega_equipo_pdf, generate_entregas_equipos_consolidado_pdf,
     generate_tareas_diarias_pdf, generate_tareas_semanal_pdf
 )
@@ -587,13 +588,13 @@ def get_app_version():
     Permite a la aplicación Android detectar versiones nuevas y descargarlas directamente.
     """
     return {
-        "version_name": "1.12.11",
-        "version_code": 40,
-        "release_tag": "v1.12.11",
-        "download_url": "https://github.com/Patrox43-debug/EEMMa/releases/download/v1.12.11/EEMM.apk",
+        "version_name": "1.12.12",
+        "version_code": 41,
+        "release_tag": "v1.12.12",
+        "download_url": "https://github.com/Patrox43-debug/EEMMa/releases/download/v1.12.12/EEMM.apk",
         "latest_url": "https://github.com/Patrox43-debug/EEMMa/releases/latest/download/EEMM.apk",
-        "notes": "• Entrega y Retiro de Equipos: apartado de retiro con los mismos campos de entrega, más ubicación y estado operativo en ambas actas.\n• Sincronización automática de estado y ubicación al historial del equipo.\n• Catálogo de Equipos: botón en el desplegable para ver historial de cambios y documentos relacionados (PDF).",
-        "published_at": "2026-12-04T08:10:00-03:00"
+        "notes": "• Entrega de Accesorios: exportación individual a PDF con el formato institucional monocromático de actas de entrega.\n• Botón PDF individual por acta en historial de accesorios y descarga automática al registrar.",
+        "published_at": "2026-12-04T08:55:00-03:00"
     }
 
 def save_base64_image(data_uri: str, prefix: str) -> Optional[str]:
@@ -3247,11 +3248,14 @@ def create_entrega_accesorio(item: EntregaAccesorioCreate):
         cursor.execute("SELECT * FROM inventario WHERE id_caja = ?", (it["id_caja"],))
         updated_cajas.append(dict(cursor.fetchone()))
 
-    # 3. Generar folio oficial de entrega (ENT-YYYYMMDD-XXXX)
+    # 3. Generar folio oficial de entrega (ENT-YYYYMMDD-XXXX) sin colisión
     date_prefix = datetime.now().strftime("%Y%m%d")
     cursor.execute("SELECT COUNT(*) FROM entregas_accesorios WHERE date(fecha) = date('now', 'localtime')")
     seq = (cursor.fetchone()[0] or 0) + 1
     folio = f"ENT-{date_prefix}-{seq:04d}"
+    while cursor.execute("SELECT 1 FROM entregas_accesorios WHERE folio = ?", (folio,)).fetchone():
+        seq += 1
+        folio = f"ENT-{date_prefix}-{seq:04d}"
 
     # 4. Formatear datos de cabecera y serializar items_json
     if len(items_to_deliver) == 1:
@@ -3458,6 +3462,117 @@ def export_entregas_pdf(
     except Exception as e:
         print(f"[ERROR] Error generando PDF de entregas: {e}")
         raise HTTPException(status_code=500, detail=f"Error al generar el reporte PDF: {str(e)}")
+
+
+def _resolve_tecnico_firma(cursor, tec_nom: str, user_id: Optional[int] = None) -> Optional[str]:
+    """Busca la firma digital personal del técnico en perfiles por nombre/técnico/correo o user_id."""
+    tec_clean = (tec_nom or "").strip()
+    if tec_clean:
+        cursor.execute("""
+            SELECT firma FROM perfiles
+            WHERE (tecnico = ? OR nombre = ? OR correo = ?) AND firma IS NOT NULL AND firma != ''
+            LIMIT 1
+        """, (tec_clean, tec_clean, tec_clean))
+        f_row = cursor.fetchone()
+        if f_row and f_row["firma"]:
+            return f_row["firma"]
+
+    if user_id:
+        cursor.execute("SELECT firma FROM perfiles WHERE id = ? AND firma IS NOT NULL AND firma != '' LIMIT 1", (user_id,))
+        f_row = cursor.fetchone()
+        if f_row and f_row["firma"]:
+            return f_row["firma"]
+    return None
+
+
+@app.get("/api/entregas-accesorios/{id_or_folio}/pdf")
+def get_entrega_accesorio_pdf(id_or_folio: str, download: bool = False, user_id: Optional[int] = None):
+    """Genera el acta PDF individual de una entrega de accesorios con el formato institucional de equipos."""
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT id, folio, nombre_receptor, servicio, id_caja, nombre_accesorio,
+               cantidad, usuario_entrega, firma_data, observaciones, items_json,
+               strftime('%d/%m/%Y %H:%M', fecha) as fecha_fmt, fecha
+        FROM entregas_accesorios
+        WHERE id = ? OR folio = ?
+        LIMIT 1
+    """, (int(id_or_folio) if str(id_or_folio).isdigit() else -1, str(id_or_folio)))
+    row = cursor.fetchone()
+
+    if not row:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Acta de entrega de accesorio no encontrada")
+
+    record = dict(row)
+    parsed_items = []
+    if record.get("items_json"):
+        try:
+            loaded = json.loads(record["items_json"])
+            if isinstance(loaded, list):
+                parsed_items = loaded
+        except Exception:
+            parsed_items = []
+
+    if not parsed_items and (record.get("nombre_accesorio") or record.get("id_caja")):
+        parsed_items = [{
+            "id_caja": record.get("id_caja") or "",
+            "nombre_accesorio": record.get("nombre_accesorio") or "",
+            "cantidad": record.get("cantidad") or 1,
+        }]
+
+    # Mapa legible de estanterías (Estante #N)
+    cursor.execute("SELECT DISTINCT estanteria_id FROM inventario WHERE estanteria_id IS NOT NULL ORDER BY estanteria_id ASC")
+    est_map = {r["estanteria_id"]: f"Estante #{idx}" for idx, r in enumerate(cursor.fetchall(), 1)}
+
+    # Enriquecer cada accesorio con ubicación legible en bodega y código de barras desde inventario
+    for it in parsed_items:
+        caja_id = (it.get("id_caja") or "").strip()
+        if caja_id:
+            cursor.execute(
+                "SELECT estanteria_id, seccion_id, barcode, nombre_caja FROM inventario WHERE id_caja = ? LIMIT 1",
+                (caja_id,)
+            )
+            inv_row = cursor.fetchone()
+            if inv_row:
+                raw_est = inv_row["estanteria_id"] or ""
+                raw_sec = inv_row["seccion_id"] or ""
+                est_label = est_map.get(raw_est, raw_est)
+                sec_label = raw_sec
+                if "_sec_" in raw_sec:
+                    sec_part = raw_sec.split("_sec_")[-1]
+                    if sec_part.isdigit():
+                        sec_label = f"Repisa {sec_part}"
+                it["estanteria_label"] = est_label
+                it["seccion_label"] = sec_label
+                it["ubicacion_bodega"] = " · ".join(p for p in [est_label, sec_label] if p) or "-"
+                it.setdefault("barcode", inv_row["barcode"] or "")
+                if not it.get("nombre_accesorio"):
+                    it["nombre_accesorio"] = inv_row["nombre_caja"] or caja_id
+
+    record["items"] = parsed_items
+    firma_tec = _resolve_tecnico_firma(cursor, record.get("usuario_entrega") or "", user_id)
+    if firma_tec:
+        record["firma_tecnico"] = firma_tec
+    conn.close()
+
+    try:
+        pdf_bytes = generate_entrega_accesorio_pdf(record)
+        disposition = "attachment" if download else "inline"
+        folio_clean = (record.get("folio") or f"ACC_{record.get('id')}").replace("/", "_")
+        filename = f"Acta_Entrega_Accesorio_{folio_clean}.pdf"
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": f"{disposition}; filename=\"{filename}\"",
+                "Content-Type": "application/pdf",
+                "Cache-Control": "no-cache"
+            }
+        )
+    except Exception as e:
+        print(f"[ERROR] Error generando PDF individual de entrega de accesorio: {e}")
+        raise HTTPException(status_code=500, detail=f"Error al generar el acta PDF: {str(e)}")
 
 
 # -------------------------------------------------------------
@@ -3855,24 +3970,7 @@ def get_entrega_equipo_pdf(id: int, download: bool = False, user_id: Optional[in
     record = _parse_entrega_equipo_row(dict(row))
 
     # Buscar firma personal del técnico en perfiles para estamparla en el acta oficial
-    tec_nom = (record.get("usuario_entrega") or "").strip()
-    firma_encontrada = None
-    if tec_nom:
-        cursor.execute("""
-            SELECT firma FROM perfiles
-            WHERE (tecnico = ? OR nombre = ? OR correo = ?) AND firma IS NOT NULL AND firma != ''
-            LIMIT 1
-        """, (tec_nom, tec_nom, tec_nom))
-        f_row = cursor.fetchone()
-        if f_row and f_row["firma"]:
-            firma_encontrada = f_row["firma"]
-
-    if not firma_encontrada and user_id:
-        cursor.execute("SELECT firma FROM perfiles WHERE id = ? AND firma IS NOT NULL AND firma != '' LIMIT 1", (user_id,))
-        f_row = cursor.fetchone()
-        if f_row and f_row["firma"]:
-            firma_encontrada = f_row["firma"]
-
+    firma_encontrada = _resolve_tecnico_firma(cursor, record.get("usuario_entrega") or "", user_id)
     if firma_encontrada:
         record["firma_tecnico"] = firma_encontrada
 

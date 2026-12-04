@@ -1241,22 +1241,179 @@ def _build_acta_entrega_footer(canvas, doc):
     canvas.restoreState()
 
 
+def _get_acta_institucional_styles() -> dict:
+    """Estilos monocromáticos institucionales compartidos por actas de entrega/retiro de equipos y accesorios."""
+    styles = getSampleStyleSheet()
+    blk = colors.HexColor('#000000')
+    return {
+        'title': ParagraphStyle('DocTitleActa', parent=styles['Normal'], fontName='Helvetica-Bold', fontSize=11, leading=13, textColor=blk),
+        'subtitle': ParagraphStyle('DocSubActa', parent=styles['Normal'], fontName='Helvetica-Bold', fontSize=8.5, leading=11, textColor=blk),
+        'tag': ParagraphStyle('DocTagActa', parent=styles['Normal'], fontName='Helvetica', fontSize=7.5, leading=10, textColor=blk),
+        'meta_title': ParagraphStyle('MetaTitleActa', parent=styles['Normal'], fontName='Helvetica-Bold', fontSize=9.5, leading=12, alignment=TA_RIGHT, textColor=blk),
+        'meta_sub': ParagraphStyle('MetaSubActa', parent=styles['Normal'], fontName='Helvetica', fontSize=7.5, leading=10, alignment=TA_RIGHT, textColor=blk),
+        'acta_title': ParagraphStyle('ActaHeaderTitle', parent=styles['Normal'], fontName='Helvetica-Bold', fontSize=12, leading=15, alignment=TA_CENTER, textColor=blk),
+        'intro': ParagraphStyle('IntroStyle', parent=styles['Normal'], fontName='Helvetica', fontSize=8.5, leading=12, textColor=blk),
+        'sec_heading': ParagraphStyle('SecHeadActa', parent=styles['Normal'], fontName='Helvetica-Bold', fontSize=8.5, leading=11, textColor=blk),
+        'cell_lbl_srv': ParagraphStyle('CellLblSrv', parent=styles['Normal'], fontName='Helvetica-Bold', fontSize=8.5, leading=11, textColor=blk),
+        'cell_val_srv': ParagraphStyle('CellValSrv', parent=styles['Normal'], fontName='Helvetica-Bold', fontSize=8.5, leading=11, textColor=blk),
+        'hdr_table': ParagraphStyle('HdrTable', parent=styles['Normal'], fontName='Helvetica-Bold', fontSize=7.2, leading=9.2, alignment=TA_CENTER, textColor=blk),
+        'hdr_table_left': ParagraphStyle('HdrTableLeft', parent=styles['Normal'], fontName='Helvetica-Bold', fontSize=7.2, leading=9.2, alignment=TA_LEFT, textColor=blk),
+        'cell_val': ParagraphStyle('CellValActa', parent=styles['Normal'], fontName='Helvetica', fontSize=7.8, leading=10, textColor=blk),
+        'cell_val_bold': ParagraphStyle('CellValBoldActa', parent=styles['Normal'], fontName='Helvetica-Bold', fontSize=7.8, leading=10, textColor=blk),
+        'cell_center': ParagraphStyle('CellCenterActa', parent=styles['Normal'], fontName='Helvetica', fontSize=7.5, leading=9.5, alignment=TA_CENTER, textColor=blk),
+        'cell_code': ParagraphStyle('CellCodeActa', parent=styles['Normal'], fontName='Helvetica-Bold', fontSize=7.2, leading=9.2, alignment=TA_CENTER, textColor=blk),
+        'hdr_firmas': ParagraphStyle('HdrFirmas', parent=styles['Normal'], fontName='Helvetica-Bold', fontSize=7.8, leading=10, alignment=TA_CENTER, textColor=blk),
+        'cell_cargo': ParagraphStyle('CellCargo', parent=styles['Normal'], fontName='Helvetica-Bold', fontSize=8, leading=10.5, textColor=blk),
+        'cell_txt_center': ParagraphStyle('CellTxtCenterActa', parent=styles['Normal'], fontName='Helvetica', fontSize=7.5, leading=9.5, alignment=TA_CENTER, textColor=blk),
+    }
+
+
+def _build_acta_header_flowables(st: dict, right_title: str, folio: str, doc_title: str, intro_html: str) -> list:
+    """Construye encabezado institucional, título y texto introductorio en formato monocromático negro."""
+    logo_hcv = get_scaled_image("static/hcv_logo.png", max_width=75, max_height=45) or \
+               get_scaled_image("static/hcv_logo.jpg", max_width=75, max_height=45)
+
+    col_izq = logo_hcv if logo_hcv else Paragraph("<b>Hospital Claudio Vicuña</b>", st['tag'])
+    col_centro = [
+        Paragraph("HOSPITAL CLAUDIO VICUÑA", st['title']),
+        Paragraph("SUBDIRECCIÓN DE OPERACIONES · UNIDAD DE EQUIPOS MÉDICOS", st['subtitle']),
+        Paragraph("Ingeniería Clínica & Gestión de Tecnología Sanitaria", st['tag'])
+    ]
+    col_der = [
+        Paragraph(right_title, st['meta_title']),
+        Spacer(1, 2),
+        Paragraph(f"<b>Folio:</b> {folio}", st['meta_sub'])
+    ]
+
+    header_table = Table([[col_izq, col_centro, col_der]], colWidths=[80, 280, 180])
+    header_table.setStyle(TableStyle([
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('TOPPADDING', (0, 0), (-1, -1), 0),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
+        ('LEFTPADDING', (0, 0), (-1, -1), 0),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+    ]))
+    return [
+        header_table,
+        HRFlowable(width="100%", thickness=1.0, color=colors.HexColor('#000000'), spaceBefore=5, spaceAfter=8),
+        Paragraph(doc_title, st['acta_title']),
+        Spacer(1, 6),
+        Paragraph(intro_html, st['intro']),
+        Spacer(1, 6),
+    ]
+
+
+def _build_acta_obs_y_firmas_flowables(
+    st: dict,
+    record: dict,
+    default_obs: str,
+    rec_label_firma: str = "Firma Digital Receptor",
+    rec_label_manual: str = "Firma y Timbre Receptor"
+) -> list:
+    """Construye bloque de observaciones y tabla de firmas institucionales en negro."""
+    obs = record.get("observaciones") or ""
+    obs_txt = obs.strip() if obs and obs.strip() else default_obs
+
+    obs_table = Table([[Paragraph(obs_txt, st['cell_val'])]], colWidths=[540])
+    obs_table.setStyle(TableStyle([
+        ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#ffffff')),
+        ('BOX', (0, 0), (-1, -1), 0.5, colors.HexColor('#000000')),
+        ('TOPPADDING', (0, 0), (-1, -1), 6),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
+        ('LEFTPADDING', (0, 0), (-1, -1), 8),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 8),
+        ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+    ]))
+
+    nombre_rec = record.get("nombre_receptor") or "No especificado"
+    tecnico_ent = record.get("usuario_entrega") or "Técnico EEMM"
+
+    firma_ruta = record.get("firma_data") or record.get("firma")
+    sig_img = get_scaled_image(firma_ruta, max_width=180, max_height=50)
+
+    def _sig_block(img_obj, nombre_txt, sub_txt, manual_sub_txt):
+        if img_obj:
+            return [
+                Table([[img_obj]], colWidths=[200], style=[
+                    ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+                    ('VALIGN', (0, 0), (-1, -1), 'BOTTOM'),
+                    ('LEFTPADDING', (0, 0), (-1, -1), 0),
+                    ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+                    ('TOPPADDING', (0, 0), (-1, -1), 0),
+                    ('BOTTOMPADDING', (0, 0), (-1, -1), 2),
+                ]),
+                Paragraph("___________________________________", st['cell_txt_center']),
+                Paragraph(f"<font size=7.5 color='#000000'><b>{nombre_txt}</b></font>", st['cell_txt_center']),
+                Paragraph(f"<font size=6.5 color='#000000'>{sub_txt}</font>", st['cell_txt_center'])
+            ]
+        return [
+            Spacer(1, 28),
+            Paragraph("___________________________________", st['cell_txt_center']),
+            Paragraph(f"<font size=7.5 color='#000000'><b>{nombre_txt}</b></font>", st['cell_txt_center']),
+            Paragraph(f"<font size=6.5 color='#000000'>{manual_sub_txt}</font>", st['cell_txt_center'])
+        ]
+
+    rec_firma_cell = _sig_block(sig_img, nombre_rec, rec_label_firma, rec_label_manual)
+    firma_tecnico_ruta = record.get("firma_tecnico") or record.get("firma_usuario")
+    eem_sig_img = get_scaled_image(firma_tecnico_ruta, max_width=180, max_height=50)
+    eem_firma_cell = _sig_block(
+        eem_sig_img,
+        tecnico_ent,
+        "Unidad de Equipos Médicos",
+        "Firma y Timbre Unidad de Equipos Médicos"
+    )
+
+    firmas_data = [
+        [
+            Paragraph("<b>CARGO</b>", st['hdr_firmas']),
+            Paragraph("<b>NOMBRE</b>", st['hdr_firmas']),
+            Paragraph("<b>FIRMA Y TIMBRE</b>", st['hdr_firmas'])
+        ],
+        [
+            Paragraph("<b>REFERENTE CLÍNICO</b>", st['cell_cargo']),
+            Paragraph(f"<b>{nombre_rec}</b>", st['cell_val_bold']),
+            rec_firma_cell
+        ],
+        [
+            Paragraph("<b>UNIDAD DE EQUIPOS MÉDICOS</b>", st['cell_cargo']),
+            Paragraph(f"<b>{tecnico_ent}</b>", st['cell_val_bold']),
+            eem_firma_cell
+        ]
+    ]
+
+    firmas_table = Table(firmas_data, colWidths=[145, 175, 220])
+    firmas_table.setStyle(TableStyle([
+        ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#f2f2f2')),
+        ('VALIGN', (0, 0), (-1, 0), 'MIDDLE'),
+        ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
+        ('TOPPADDING', (0, 0), (-1, 0), 5),
+        ('BOTTOMPADDING', (0, 0), (-1, 0), 5),
+        ('BOX', (0, 0), (-1, -1), 0.75, colors.HexColor('#000000')),
+        ('INNERGRID', (0, 0), (-1, -1), 0.5, colors.HexColor('#000000')),
+        ('VALIGN', (0, 1), (-1, -1), 'MIDDLE'),
+        ('TOPPADDING', (0, 1), (-1, -1), 6),
+        ('BOTTOMPADDING', (0, 1), (-1, -1), 6),
+        ('LEFTPADDING', (0, 0), (-1, -1), 7),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 7),
+        ('BACKGROUND', (0, 1), (-1, 1), colors.HexColor('#ffffff')),
+        ('BACKGROUND', (0, 2), (-1, 2), colors.HexColor('#ffffff')),
+    ]))
+
+    return [
+        Paragraph("<b>Observaciones:</b>", st['sec_heading']),
+        Spacer(1, 3),
+        obs_table,
+        Spacer(1, 12),
+        Paragraph("<b>Para constancia y fe:</b>", st['sec_heading']),
+        Spacer(1, 3),
+        KeepTogether([firmas_table])
+    ]
+
+
 def generate_entrega_equipo_pdf(record: dict) -> bytes:
     """
-    Genera el acta oficial de entrega de equipos médicos adaptada al formato institucional
+    Genera el acta oficial de entrega/retiro de equipos médicos adaptada al formato institucional
     del Hospital Claudio Vicuña en formato monocromático negro / formal.
-    Estructura:
-      - Encabezado institucional con logo Hospital Claudio Vicuña y Folio (sin fecha superior)
-      - Título: ACTA ENTREGA EQUIPOS MÉDICOS
-      - Texto introductorio: 'Con fecha [FECHA], se hace entrega del equipamiento indicado, al servicio:'
-      - Tabla de equipamiento (7 columnas con líneas y textos en negro):
-          | SERVICIO CLÍNICO: (colspan 3) | [SERVICIO] (colspan 4) |
-          | N° | EQUIPO | MARCA | MODELO | N° SERIE | AÑO FABRICACIÓN | INVENTARIO |
-      - Sección Observaciones
-      - Sección Para constancia y fe:
-          | CARGO | NOMBRE | FIRMA Y TIMBRE |
-          | REFERENTE CLÍNICO | [Nombre] | [Firma Digital / Timbre] |
-          | UNIDAD DE EQUIPOS MÉDICOS | [Nombre] | [Firma y Timbre Unidad de Equipos Médicos] |
     """
     buf = io.BytesIO()
     doc = SimpleDocTemplate(
@@ -1268,218 +1425,27 @@ def generate_entrega_equipo_pdf(record: dict) -> bytes:
         bottomMargin=38
     )
 
-    styles = getSampleStyleSheet()
-
-    title_style = ParagraphStyle(
-        'DocTitleEq',
-        parent=styles['Normal'],
-        fontName='Helvetica-Bold',
-        fontSize=11,
-        leading=13,
-        textColor=colors.HexColor('#000000')
-    )
-    subtitle_style = ParagraphStyle(
-        'DocSubEq',
-        parent=styles['Normal'],
-        fontName='Helvetica-Bold',
-        fontSize=8.5,
-        leading=11,
-        textColor=colors.HexColor('#000000')
-    )
-    tag_style = ParagraphStyle(
-        'DocTagEq',
-        parent=styles['Normal'],
-        fontName='Helvetica',
-        fontSize=7.5,
-        leading=10,
-        textColor=colors.HexColor('#000000')
-    )
-    meta_title = ParagraphStyle(
-        'MetaTitleEq',
-        parent=styles['Normal'],
-        fontName='Helvetica-Bold',
-        fontSize=9.5,
-        leading=12,
-        alignment=TA_RIGHT,
-        textColor=colors.HexColor('#000000')
-    )
-    meta_sub = ParagraphStyle(
-        'MetaSubEq',
-        parent=styles['Normal'],
-        fontName='Helvetica',
-        fontSize=7.5,
-        leading=10,
-        alignment=TA_RIGHT,
-        textColor=colors.HexColor('#000000')
-    )
-    acta_header_title = ParagraphStyle(
-        'ActaHeaderTitle',
-        parent=styles['Normal'],
-        fontName='Helvetica-Bold',
-        fontSize=12,
-        leading=15,
-        alignment=TA_CENTER,
-        textColor=colors.HexColor('#000000')
-    )
-    intro_style = ParagraphStyle(
-        'IntroStyle',
-        parent=styles['Normal'],
-        fontName='Helvetica',
-        fontSize=8.5,
-        leading=12,
-        textColor=colors.HexColor('#000000')
-    )
-    sec_heading = ParagraphStyle(
-        'SecHeadEq',
-        parent=styles['Normal'],
-        fontName='Helvetica-Bold',
-        fontSize=8.5,
-        leading=11,
-        textColor=colors.HexColor('#000000')
-    )
-    cell_lbl_srv = ParagraphStyle(
-        'CellLblSrv',
-        parent=styles['Normal'],
-        fontName='Helvetica-Bold',
-        fontSize=8.5,
-        leading=11,
-        textColor=colors.HexColor('#000000')
-    )
-    cell_val_srv = ParagraphStyle(
-        'CellValSrv',
-        parent=styles['Normal'],
-        fontName='Helvetica-Bold',
-        fontSize=8.5,
-        leading=11,
-        textColor=colors.HexColor('#000000')
-    )
-    hdr_table = ParagraphStyle(
-        'HdrTable',
-        parent=styles['Normal'],
-        fontName='Helvetica-Bold',
-        fontSize=7.2,
-        leading=9.2,
-        alignment=TA_CENTER,
-        textColor=colors.HexColor('#000000')
-    )
-    hdr_table_left = ParagraphStyle(
-        'HdrTableLeft',
-        parent=styles['Normal'],
-        fontName='Helvetica-Bold',
-        fontSize=7.2,
-        leading=9.2,
-        alignment=TA_LEFT,
-        textColor=colors.HexColor('#000000')
-    )
-    cell_val = ParagraphStyle(
-        'CellValEq',
-        parent=styles['Normal'],
-        fontName='Helvetica',
-        fontSize=7.8,
-        leading=10,
-        textColor=colors.HexColor('#000000')
-    )
-    cell_val_bold = ParagraphStyle(
-        'CellValBoldEq',
-        parent=styles['Normal'],
-        fontName='Helvetica-Bold',
-        fontSize=7.8,
-        leading=10,
-        textColor=colors.HexColor('#000000')
-    )
-    cell_center = ParagraphStyle(
-        'CellCenterEq',
-        parent=styles['Normal'],
-        fontName='Helvetica',
-        fontSize=7.5,
-        leading=9.5,
-        alignment=TA_CENTER,
-        textColor=colors.HexColor('#000000')
-    )
-    cell_code = ParagraphStyle(
-        'CellCodeEq',
-        parent=styles['Normal'],
-        fontName='Helvetica-Bold',
-        fontSize=7.2,
-        leading=9.2,
-        alignment=TA_CENTER,
-        textColor=colors.HexColor('#000000')
-    )
-    hdr_firmas = ParagraphStyle(
-        'HdrFirmas',
-        parent=styles['Normal'],
-        fontName='Helvetica-Bold',
-        fontSize=7.8,
-        leading=10,
-        alignment=TA_CENTER,
-        textColor=colors.HexColor('#000000')
-    )
-    cell_cargo = ParagraphStyle(
-        'CellCargo',
-        parent=styles['Normal'],
-        fontName='Helvetica-Bold',
-        fontSize=8,
-        leading=10.5,
-        textColor=colors.HexColor('#000000')
-    )
-    cell_txt_center = ParagraphStyle(
-        'CellTxtCenterEq',
-        parent=styles['Normal'],
-        fontName='Helvetica',
-        fontSize=7.5,
-        leading=9.5,
-        alignment=TA_CENTER,
-        textColor=colors.HexColor('#000000')
-    )
-
-    story = []
-
-    # 1. ENCABEZADO INSTITUCIONAL
-    logo_hcv = get_scaled_image("static/hcv_logo.png", max_width=75, max_height=45) or \
-               get_scaled_image("static/hcv_logo.jpg", max_width=75, max_height=45)
-
-    col_izq = logo_hcv if logo_hcv else Paragraph("<b>Hospital Claudio Vicuña</b>", tag_style)
-    col_centro = [
-        Paragraph("HOSPITAL CLAUDIO VICUÑA", title_style),
-        Paragraph("SUBDIRECCIÓN DE OPERACIONES · UNIDAD DE EQUIPOS MÉDICOS", subtitle_style),
-        Paragraph("Ingeniería Clínica & Gestión de Tecnología Sanitaria", tag_style)
-    ]
+    st = _get_acta_institucional_styles()
 
     folio = record.get("folio") or f"ENT-EQ-{record.get('id', '0001')}"
     tipo_acta = (record.get("tipo_acta") or ("RETIRO" if str(folio).upper().startswith("RET-") else "ENTREGA")).upper()
     is_retiro = (tipo_acta == "RETIRO")
     fecha_larga = _format_fecha_acta_es(record.get("fecha") or record.get("fecha_fmt"))
 
-    col_der = [
-        Paragraph("ACTA DE RETIRO" if is_retiro else "ACTA DE ENTREGA", meta_title),
-        Spacer(1, 2),
-        Paragraph(f"<b>Folio:</b> {folio}", meta_sub)
-    ]
+    intro_text = (
+        f"Con fecha <b>{fecha_larga}</b>, se realiza el retiro del equipamiento indicado desde el servicio:"
+        if is_retiro
+        else f"Con fecha <b>{fecha_larga}</b>, se hace entrega del equipamiento indicado, al servicio:"
+    )
+    story = _build_acta_header_flowables(
+        st,
+        right_title="ACTA DE RETIRO" if is_retiro else "ACTA DE ENTREGA",
+        folio=folio,
+        doc_title="ACTA RETIRO EQUIPOS MÉDICOS" if is_retiro else "ACTA ENTREGA EQUIPOS MÉDICOS",
+        intro_html=intro_text
+    )
 
-    header_table = Table([[col_izq, col_centro, col_der]], colWidths=[80, 280, 180])
-    header_table.setStyle(TableStyle([
-        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-        ('TOPPADDING', (0, 0), (-1, -1), 0),
-        ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
-        ('LEFTPADDING', (0, 0), (-1, -1), 0),
-        ('RIGHTPADDING', (0, 0), (-1, -1), 0),
-    ]))
-    story.append(header_table)
-    story.append(HRFlowable(width="100%", thickness=1.0, color=colors.HexColor('#000000'), spaceBefore=5, spaceAfter=8))
-
-    # 2. TÍTULO DEL DOCUMENTO
-    story.append(Paragraph("ACTA RETIRO EQUIPOS MÉDICOS" if is_retiro else "ACTA ENTREGA EQUIPOS MÉDICOS", acta_header_title))
-    story.append(Spacer(1, 6))
-
-    # 3. TEXTO INTRODUCTORIO
-    if is_retiro:
-        intro_text = f"Con fecha <b>{fecha_larga}</b>, se realiza el retiro del equipamiento indicado desde el servicio:"
-    else:
-        intro_text = f"Con fecha <b>{fecha_larga}</b>, se hace entrega del equipamiento indicado, al servicio:"
-    story.append(Paragraph(intro_text, intro_style))
-    story.append(Spacer(1, 6))
-
-    # 4. TABLA DE EQUIPOS MÉDICOS (7 COLUMNAS + FILAS SERVICIO, UBICACIÓN Y ESTADO)
+    # TABLA DE EQUIPOS MÉDICOS (7 COLUMNAS + FILAS SERVICIO, UBICACIÓN Y ESTADO)
     servicio_rec = record.get("servicio") or "No asignado"
     ubicacion_rec = (record.get("ubicacion") or "").strip() or servicio_rec
     estado_rec = (record.get("estado_equipo") or record.get("estado") or "Operativo").strip()
@@ -1497,34 +1463,33 @@ def generate_entrega_equipo_pdf(record: dict) -> bytes:
             "estado_equipo": estado_rec
         }]
 
-    # ColWidths suma 540 pt: 22 + 120 + 68 + 68 + 92 + 76 + 94 = 540 pt
     col_widths = [22, 120, 68, 68, 92, 76, 94]
 
     row_srv = [
-        Paragraph("SERVICIO CLÍNICO:", cell_lbl_srv),
+        Paragraph("SERVICIO CLÍNICO:", st['cell_lbl_srv']),
         "", "",
-        Paragraph(f"<b>{servicio_rec.upper()}</b>", cell_val_srv),
+        Paragraph(f"<b>{servicio_rec.upper()}</b>", st['cell_val_srv']),
         "", "", ""
     ]
 
     row_ubi_est = [
-        Paragraph("UBICACIÓN:", cell_lbl_srv),
+        Paragraph("UBICACIÓN:", st['cell_lbl_srv']),
         "",
-        Paragraph(f"<b>{ubicacion_rec.upper()}</b>", cell_val),
+        Paragraph(f"<b>{ubicacion_rec.upper()}</b>", st['cell_val']),
         "",
-        Paragraph("ESTADO:", cell_lbl_srv),
-        Paragraph(f"<b>{estado_rec.upper()}</b>", cell_val_srv),
+        Paragraph("ESTADO:", st['cell_lbl_srv']),
+        Paragraph(f"<b>{estado_rec.upper()}</b>", st['cell_val_srv']),
         ""
     ]
 
     row_hdr = [
-        Paragraph("<b>N°</b>", hdr_table),
-        Paragraph("<b>EQUIPO</b>", hdr_table_left),
-        Paragraph("<b>MARCA</b>", hdr_table),
-        Paragraph("<b>MODELO</b>", hdr_table),
-        Paragraph("<b>N° SERIE</b>", hdr_table),
-        Paragraph("<b>AÑO FABRICACIÓN</b>", hdr_table),
-        Paragraph("<b>INVENTARIO</b>", hdr_table),
+        Paragraph("<b>N°</b>", st['hdr_table']),
+        Paragraph("<b>EQUIPO</b>", st['hdr_table_left']),
+        Paragraph("<b>MARCA</b>", st['hdr_table']),
+        Paragraph("<b>MODELO</b>", st['hdr_table']),
+        Paragraph("<b>N° SERIE</b>", st['hdr_table']),
+        Paragraph("<b>AÑO FABRICACIÓN</b>", st['hdr_table']),
+        Paragraph("<b>INVENTARIO</b>", st['hdr_table']),
     ]
 
     eq_table_data = [row_srv, row_ubi_est, row_hdr]
@@ -1547,26 +1512,25 @@ def generate_entrega_equipo_pdf(record: dict) -> bytes:
         nom_html = f"<b>{nom_i}</b>" + (f"<br/><font size=6.5>{' · '.join(sub_meta)}</font>" if sub_meta else "")
 
         eq_table_data.append([
-            Paragraph(f"<b>{idx}</b>", cell_center),
-            Paragraph(nom_html, cell_val_bold),
-            Paragraph(mar_i, cell_center),
-            Paragraph(mod_i, cell_center),
-            Paragraph(f"<b>{ser_i}</b>", cell_code),
-            Paragraph(str(anio_i), cell_center),
-            Paragraph(f"<b>{inv_i}</b>", cell_code),
+            Paragraph(f"<b>{idx}</b>", st['cell_center']),
+            Paragraph(nom_html, st['cell_val_bold']),
+            Paragraph(mar_i, st['cell_center']),
+            Paragraph(mod_i, st['cell_center']),
+            Paragraph(f"<b>{ser_i}</b>", st['cell_code']),
+            Paragraph(str(anio_i), st['cell_center']),
+            Paragraph(f"<b>{inv_i}</b>", st['cell_code']),
         ])
 
-    # Mantener al menos 3 filas para formato visual uniforme como en el acta oficial
     min_rows = max(3, len(raw_items))
     for idx in range(len(raw_items) + 1, min_rows + 1):
         eq_table_data.append([
-            Paragraph(f"<font color='#000000'>{idx}</font>", cell_center),
-            Paragraph("&nbsp;", cell_val),
-            Paragraph("&nbsp;", cell_center),
-            Paragraph("&nbsp;", cell_center),
-            Paragraph("&nbsp;", cell_code),
-            Paragraph("&nbsp;", cell_center),
-            Paragraph("&nbsp;", cell_code),
+            Paragraph(f"<font color='#000000'>{idx}</font>", st['cell_center']),
+            Paragraph("&nbsp;", st['cell_val']),
+            Paragraph("&nbsp;", st['cell_center']),
+            Paragraph("&nbsp;", st['cell_center']),
+            Paragraph("&nbsp;", st['cell_code']),
+            Paragraph("&nbsp;", st['cell_center']),
+            Paragraph("&nbsp;", st['cell_code']),
         ])
 
     eq_table_style = [
@@ -1598,7 +1562,6 @@ def generate_entrega_equipo_pdf(record: dict) -> bytes:
         ('LEFTPADDING', (0, 3), (-1, -1), 4),
         ('RIGHTPADDING', (0, 3), (-1, -1), 4),
     ]
-
     for r_i in range(3, len(eq_table_data)):
         eq_table_style.append(('BACKGROUND', (0, r_i), (-1, r_i), colors.HexColor('#ffffff')))
 
@@ -1607,129 +1570,160 @@ def generate_entrega_equipo_pdf(record: dict) -> bytes:
     story.append(eq_table)
     story.append(Spacer(1, 10))
 
-    # 5. OBSERVACIONES
-    story.append(Paragraph("<b>Observaciones:</b>", sec_heading))
-    story.append(Spacer(1, 3))
-
-    obs = record.get("observaciones") or ""
     default_obs = (
         f"Equipo retirado desde el servicio clínico en estado '{estado_rec}' (Ubicación registrada: {ubicacion_rec}) por la Unidad de Equipos Médicos."
         if is_retiro
         else f"Equipo entregado en estado '{estado_rec}' (Ubicación: {ubicacion_rec}) y verificado por la Unidad de Equipos Médicos."
     )
-    obs_txt = obs.strip() if obs and obs.strip() else default_obs
+    story.extend(_build_acta_obs_y_firmas_flowables(
+        st,
+        record,
+        default_obs=default_obs,
+        rec_label_firma="Firma Digital Entrega (Servicio)" if is_retiro else "Firma Digital Receptor",
+        rec_label_manual="Firma y Timbre Quien Entrega" if is_retiro else "Firma y Timbre Receptor"
+    ))
 
-    obs_table = Table([[Paragraph(obs_txt, cell_val)]], colWidths=[540])
-    obs_table.setStyle(TableStyle([
-        ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#ffffff')),
-        ('BOX', (0, 0), (-1, -1), 0.5, colors.HexColor('#000000')),
-        ('TOPPADDING', (0, 0), (-1, -1), 6),
-        ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
-        ('LEFTPADDING', (0, 0), (-1, -1), 8),
-        ('RIGHTPADDING', (0, 0), (-1, -1), 8),
-        ('VALIGN', (0, 0), (-1, -1), 'TOP'),
-    ]))
-    story.append(obs_table)
-    story.append(Spacer(1, 12))
+    doc.build(story, onFirstPage=_build_acta_entrega_footer, onLaterPages=_build_acta_entrega_footer)
+    buf.seek(0)
+    return buf.getvalue()
 
-    # 6. PARA CONSTANCIA Y FE (TABLA DE FIRMAS INSTITUCIONALES)
-    nombre_rec = record.get("nombre_receptor") or "No especificado"
-    tecnico_ent = record.get("usuario_entrega") or "Técnico EEMM"
 
-    story.append(Paragraph("<b>Para constancia y fe:</b>", sec_heading))
-    story.append(Spacer(1, 3))
+def generate_entrega_accesorio_pdf(record: dict) -> bytes:
+    """
+    Genera el acta individual oficial de entrega de accesorios/insumos médicos
+    utilizando el mismo diseño institucional monocromático negro que las actas de equipos.
+    """
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(
+        buf,
+        pagesize=letter,
+        leftMargin=36,
+        rightMargin=36,
+        topMargin=36,
+        bottomMargin=38
+    )
 
-    firma_ruta = record.get("firma_data") or record.get("firma")
-    sig_img = get_scaled_image(firma_ruta, max_width=180, max_height=50)
+    st = _get_acta_institucional_styles()
+    folio = record.get("folio") or f"ENT-{record.get('id', '0001')}"
+    fecha_larga = _format_fecha_acta_es(record.get("fecha") or record.get("fecha_fmt"))
 
-    rec_label_firma = "Firma Digital Entrega (Servicio)" if is_retiro else "Firma Digital Receptor"
-    rec_label_manual = "Firma y Timbre Quien Entrega" if is_retiro else "Firma y Timbre Receptor"
+    story = _build_acta_header_flowables(
+        st,
+        right_title="ACTA DE ENTREGA",
+        folio=folio,
+        doc_title="ACTA ENTREGA ACCESORIOS MÉDICOS",
+        intro_html=f"Con fecha <b>{fecha_larga}</b>, se hace entrega de los accesorios e insumos médicos indicados, al servicio:"
+    )
 
-    if sig_img:
-        rec_firma_cell = [
-            Table([[sig_img]], colWidths=[200], style=[
-                ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
-                ('VALIGN', (0, 0), (-1, -1), 'BOTTOM'),
-                ('LEFTPADDING', (0, 0), (-1, -1), 0),
-                ('RIGHTPADDING', (0, 0), (-1, -1), 0),
-                ('TOPPADDING', (0, 0), (-1, -1), 0),
-                ('BOTTOMPADDING', (0, 0), (-1, -1), 2),
-            ]),
-            Paragraph("___________________________________", cell_txt_center),
-            Paragraph(f"<font size=7.5 color='#000000'><b>{nombre_rec}</b></font>", cell_txt_center),
-            Paragraph(f"<font size=6.5 color='#000000'>{rec_label_firma}</font>", cell_txt_center)
-        ]
-    else:
-        rec_firma_cell = [
-            Spacer(1, 28),
-            Paragraph("___________________________________", cell_txt_center),
-            Paragraph(f"<font size=7.5 color='#000000'><b>{nombre_rec}</b></font>", cell_txt_center),
-            Paragraph(f"<font size=6.5 color='#000000'>{rec_label_manual}</font>", cell_txt_center)
-        ]
+    servicio_rec = record.get("servicio") or "No asignado"
+    raw_items = record.get("items") or []
+    if not raw_items and (record.get("nombre_accesorio") or record.get("id_caja")):
+        raw_items = [{
+            "id_caja": record.get("id_caja") or "",
+            "nombre_accesorio": record.get("nombre_accesorio") or "",
+            "cantidad": record.get("cantidad") or 1,
+            "estanteria_id": record.get("estanteria_id") or "",
+            "seccion_id": record.get("seccion_id") or "",
+            "barcode": record.get("barcode") or ""
+        }]
 
-    firma_tecnico_ruta = record.get("firma_tecnico") or record.get("firma_usuario")
-    eem_sig_img = get_scaled_image(firma_tecnico_ruta, max_width=180, max_height=50)
+    # Suma = 540 pt: 24 + 204 + 92 + 90 + 74 + 56 = 540 pt
+    col_widths = [24, 204, 92, 90, 74, 56]
 
-    if eem_sig_img:
-        eem_firma_cell = [
-            Table([[eem_sig_img]], colWidths=[200], style=[
-                ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
-                ('VALIGN', (0, 0), (-1, -1), 'BOTTOM'),
-                ('LEFTPADDING', (0, 0), (-1, -1), 0),
-                ('RIGHTPADDING', (0, 0), (-1, -1), 0),
-                ('TOPPADDING', (0, 0), (-1, -1), 0),
-                ('BOTTOMPADDING', (0, 0), (-1, -1), 2),
-            ]),
-            Paragraph("___________________________________", cell_txt_center),
-            Paragraph(f"<font size=7.5 color='#000000'><b>{tecnico_ent}</b></font>", cell_txt_center),
-            Paragraph("<font size=6.5 color='#000000'>Unidad de Equipos Médicos</font>", cell_txt_center)
-        ]
-    else:
-        eem_firma_cell = [
-            Spacer(1, 28),
-            Paragraph("___________________________________", cell_txt_center),
-            Paragraph(f"<font size=7.5 color='#000000'><b>{tecnico_ent}</b></font>", cell_txt_center),
-            Paragraph("<font size=6.5 color='#000000'>Firma y Timbre Unidad de Equipos Médicos</font>", cell_txt_center)
-        ]
-
-    firmas_data = [
-        [
-            Paragraph("<b>CARGO</b>", hdr_firmas),
-            Paragraph("<b>NOMBRE</b>", hdr_firmas),
-            Paragraph("<b>FIRMA Y TIMBRE</b>", hdr_firmas)
-        ],
-        [
-            Paragraph("<b>REFERENTE CLÍNICO</b>", cell_cargo),
-            Paragraph(f"<b>{nombre_rec}</b>", cell_val_bold),
-            rec_firma_cell
-        ],
-        [
-            Paragraph("<b>UNIDAD DE EQUIPOS MÉDICOS</b>", cell_cargo),
-            Paragraph(f"<b>{tecnico_ent}</b>", cell_val_bold),
-            eem_firma_cell
-        ]
+    row_srv = [
+        Paragraph("SERVICIO CLÍNICO:", st['cell_lbl_srv']),
+        "",
+        Paragraph(f"<b>{servicio_rec.upper()}</b>", st['cell_val_srv']),
+        "", "", ""
+    ]
+    row_hdr = [
+        Paragraph("<b>N°</b>", st['hdr_table']),
+        Paragraph("<b>ACCESORIO / INSUMO</b>", st['hdr_table_left']),
+        Paragraph("<b>ID CAJA</b>", st['hdr_table']),
+        Paragraph("<b>UBICACIÓN BODEGA</b>", st['hdr_table']),
+        Paragraph("<b>CÓD. BARRAS</b>", st['hdr_table']),
+        Paragraph("<b>CANTIDAD</b>", st['hdr_table']),
     ]
 
-    firmas_table = Table(firmas_data, colWidths=[145, 175, 220])
-    firmas_table.setStyle(TableStyle([
+    acc_table_data = [row_srv, row_hdr]
+
+    total_unidades = 0
+    for idx, it in enumerate(raw_items, 1):
+        nom_i = (it.get("nombre_accesorio") or it.get("nombre_caja") or "Accesorio médico").replace("geringa", "jeringa").replace("Geringa", "Jeringa")
+        caja_i = it.get("id_caja") or "-"
+        est_sec = it.get("ubicacion_bodega") or " · ".join(p for p in [it.get("estanteria_label") or it.get("estanteria_id"), it.get("seccion_label") or it.get("seccion_id")] if p) or "-"
+        barcode_i = it.get("barcode") or "-"
+        try:
+            cant_num = int(it.get("cantidad") or 1)
+        except Exception:
+            cant_num = 1
+        total_unidades += cant_num
+
+        acc_table_data.append([
+            Paragraph(f"<b>{idx}</b>", st['cell_center']),
+            Paragraph(f"<b>{nom_i}</b>", st['cell_val_bold']),
+            Paragraph(f"<font size=6.8><b>{caja_i}</b></font>", st['cell_code']),
+            Paragraph(est_sec, st['cell_center']),
+            Paragraph(f"<font size=7>{barcode_i}</font>", st['cell_center']),
+            Paragraph(f"<b>{cant_num} un.</b>", st['cell_center']),
+        ])
+
+    min_rows = max(3, len(raw_items))
+    for idx in range(len(raw_items) + 1, min_rows + 1):
+        acc_table_data.append([
+            Paragraph(f"<font color='#000000'>{idx}</font>", st['cell_center']),
+            Paragraph("&nbsp;", st['cell_val']),
+            Paragraph("&nbsp;", st['cell_code']),
+            Paragraph("&nbsp;", st['cell_center']),
+            Paragraph("&nbsp;", st['cell_center']),
+            Paragraph("&nbsp;", st['cell_center']),
+        ])
+
+    acc_table_style = [
+        ('SPAN', (0, 0), (1, 0)),
+        ('SPAN', (2, 0), (5, 0)),
         ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#f2f2f2')),
         ('VALIGN', (0, 0), (-1, 0), 'MIDDLE'),
-        ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
         ('TOPPADDING', (0, 0), (-1, 0), 5),
         ('BOTTOMPADDING', (0, 0), (-1, 0), 5),
+        ('LEFTPADDING', (0, 0), (-1, 0), 6),
+        ('RIGHTPADDING', (0, 0), (-1, 0), 6),
+
+        ('BACKGROUND', (0, 1), (-1, 1), colors.HexColor('#f2f2f2')),
+        ('VALIGN', (0, 1), (-1, 1), 'MIDDLE'),
+        ('ALIGN', (0, 1), (-1, 1), 'CENTER'),
+        ('TOPPADDING', (0, 1), (-1, 1), 5),
+        ('BOTTOMPADDING', (0, 1), (-1, 1), 5),
+        ('LEFTPADDING', (0, 1), (-1, 1), 3),
+        ('RIGHTPADDING', (0, 1), (-1, 1), 3),
 
         ('BOX', (0, 0), (-1, -1), 0.75, colors.HexColor('#000000')),
         ('INNERGRID', (0, 0), (-1, -1), 0.5, colors.HexColor('#000000')),
-        ('VALIGN', (0, 1), (-1, -1), 'MIDDLE'),
-        ('TOPPADDING', (0, 1), (-1, -1), 6),
-        ('BOTTOMPADDING', (0, 1), (-1, -1), 6),
-        ('LEFTPADDING', (0, 0), (-1, -1), 7),
-        ('RIGHTPADDING', (0, 0), (-1, -1), 7),
-        ('BACKGROUND', (0, 1), (-1, 1), colors.HexColor('#ffffff')),
-        ('BACKGROUND', (0, 2), (-1, 2), colors.HexColor('#ffffff')),
-    ]))
+        ('VALIGN', (0, 2), (-1, -1), 'MIDDLE'),
+        ('TOPPADDING', (0, 2), (-1, -1), 5),
+        ('BOTTOMPADDING', (0, 2), (-1, -1), 5),
+        ('LEFTPADDING', (0, 2), (-1, -1), 4),
+        ('RIGHTPADDING', (0, 2), (-1, -1), 4),
+    ]
+    for r_i in range(2, len(acc_table_data)):
+        acc_table_style.append(('BACKGROUND', (0, r_i), (-1, r_i), colors.HexColor('#ffffff')))
 
-    story.append(KeepTogether([firmas_table]))
+    acc_table = Table(acc_table_data, colWidths=col_widths, repeatRows=2)
+    acc_table.setStyle(TableStyle(acc_table_style))
+    story.append(acc_table)
+    story.append(Spacer(1, 10))
+
+    default_obs = (
+        f"Entrega conforme de {total_unidades} unidad(es) de accesorios/insumos médicos "
+        f"despachados desde bodega de la Unidad de Equipos Médicos hacia el servicio {servicio_rec}."
+    )
+    story.extend(_build_acta_obs_y_firmas_flowables(
+        st,
+        record,
+        default_obs=default_obs,
+        rec_label_firma="Firma Digital Receptor",
+        rec_label_manual="Firma y Timbre Receptor"
+    ))
 
     doc.build(story, onFirstPage=_build_acta_entrega_footer, onLaterPages=_build_acta_entrega_footer)
     buf.seek(0)

@@ -10,8 +10,8 @@ android {
         applicationId "cl.cfelbc.eemm"
         minSdk 24
         targetSdk 35
-        versionCode 40
-        versionName "1.12.11"
+        versionCode 41
+        versionName "1.12.12"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }

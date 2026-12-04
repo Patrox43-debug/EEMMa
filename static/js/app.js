@@ -314,10 +314,10 @@ const app = {
       try {
         this.currentAppVersion = window.AndroidBridge.getAppVersionName();
       } catch (e) {
-        this.currentAppVersion = "1.12.11";
+        this.currentAppVersion = "1.12.12";
       }
     } else {
-      this.currentAppVersion = "1.12.11";
+      this.currentAppVersion = "1.12.12";
     }
 
     setTimeout(() => {
@@ -6878,6 +6878,12 @@ const app = {
 
       this.showToast(data.message || "Entrega registrada exitosamente", "success");
 
+      // Descargar automáticamente el acta PDF individual de entrega de accesorios
+      if (data.entrega && data.entrega.id) {
+        const folioClean = (data.entrega.folio || `ACC_${data.entrega.id}`).replace('/', '_');
+        this.downloadEntregaAccesorioPdf(data.entrega.id, folioClean);
+      }
+
       // Actualizar datos locales de bodega si están cacheados
       if (data.cajas && Array.isArray(data.cajas) && this.inventarioData && Array.isArray(this.inventarioData)) {
         data.cajas.forEach(upd => {
@@ -6923,7 +6929,7 @@ const app = {
 
     tbody.innerHTML = `
       <tr>
-        <td colspan="8" style="text-align: center; padding: 2rem; color: var(--text-tertiary);">
+        <td colspan="9" style="text-align: center; padding: 2rem; color: var(--text-tertiary);">
           <span class="spinner-border spinner-border-sm" style="width:16px;height:16px;border-width:2px;"></span> Cargando historial de entregas...
         </td>
       </tr>
@@ -6970,7 +6976,7 @@ const app = {
       if (totalEntregas === 0) {
         tbody.innerHTML = `
           <tr>
-            <td colspan="8" style="text-align: center; padding: 2.5rem 1rem; color: var(--text-tertiary);">
+            <td colspan="9" style="text-align: center; padding: 2.5rem 1rem; color: var(--text-tertiary);">
               <div style="font-size: 1.75rem; margin-bottom: 0.4rem;">📦</div>
               <div style="font-weight: 600; color: var(--text-secondary);">No se encontraron entregas registradas en este período.</div>
               <div style="font-size: 0.78rem; margin-top: 4px;">Prueba ajustando el rango de fechas o registra una nueva entrega.</div>
@@ -7055,6 +7061,11 @@ const app = {
             <td style="text-align: center;">
               ${firmaThumb}
             </td>
+            <td style="text-align: center; white-space: nowrap;">
+              <button type="button" class="btn btn-outline btn-xs" onclick="app.downloadEntregaAccesorioPdf(${e.id}, '${this.escapeHtml(folio)}')" title="Descargar acta individual en PDF" style="display: inline-flex; align-items: center; gap: 3px; padding: 4px 8px; font-weight: 600;">
+                📄 PDF
+              </button>
+            </td>
           </tr>
         `;
       }).join("");
@@ -7063,12 +7074,19 @@ const app = {
       console.error("Error al cargar entregas:", err);
       tbody.innerHTML = `
         <tr>
-          <td colspan="8" style="text-align: center; padding: 2rem; color: var(--danger, #ef4444);">
+          <td colspan="9" style="text-align: center; padding: 2rem; color: var(--danger, #ef4444);">
             No fue posible cargar el historial de entregas: ${this.escapeHtml(err.message || 'Error del servidor')}
           </td>
         </tr>
       `;
     }
+  },
+
+  downloadEntregaAccesorioPdf(id, folio) {
+    const folioClean = (folio || `ACC_${id}`).replace('/', '_');
+    const filename = `Acta_Entrega_Accesorio_${folioClean}.pdf`;
+    const userIdParam = (this.currentUser && this.currentUser.id) ? `&user_id=${this.currentUser.id}` : '';
+    this.handlePdfDownloadOrView(`/api/entregas-accesorios/${id}/pdf?download=true${userIdParam}`, filename);
   },
 
   exportEntregasPdf() {
@@ -9144,7 +9162,7 @@ const app = {
   /* ==========================================================================
      SISTEMA DE AUTO-ACTUALIZACIÓN DE LA APLICACIÓN (IN-APP UPDATER)
      ========================================================================== */
-  currentAppVersion: "1.12.11",
+  currentAppVersion: "1.12.12",
   pendingUpdateInfo: null,
   updateDownloading: false,
 
