@@ -1622,36 +1622,42 @@ def generate_entrega_accesorio_pdf(record: dict) -> bytes:
             "id_caja": record.get("id_caja") or "",
             "nombre_accesorio": record.get("nombre_accesorio") or "",
             "cantidad": record.get("cantidad") or 1,
-            "estanteria_id": record.get("estanteria_id") or "",
-            "seccion_id": record.get("seccion_id") or "",
             "barcode": record.get("barcode") or ""
         }]
 
-    # Suma = 540 pt: 24 + 204 + 92 + 90 + 74 + 56 = 540 pt
-    col_widths = [24, 204, 92, 90, 74, 56]
+    srv_table = Table(
+        [[Paragraph("SERVICIO CLÍNICO:", st['cell_lbl_srv']), Paragraph(f"<b>{servicio_rec.upper()}</b>", st['cell_val_srv'])]],
+        colWidths=[140, 400]
+    )
+    srv_table.setStyle(TableStyle([
+        ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#f2f2f2')),
+        ('VALIGN', (0, 0), (-1, 0), 'MIDDLE'),
+        ('TOPPADDING', (0, 0), (-1, 0), 5),
+        ('BOTTOMPADDING', (0, 0), (-1, 0), 5),
+        ('LEFTPADDING', (0, 0), (-1, 0), 6),
+        ('RIGHTPADDING', (0, 0), (-1, 0), 6),
+        ('LINEABOVE', (0, 0), (-1, 0), 0.75, colors.HexColor('#000000')),
+        ('LINEBEFORE', (0, 0), (0, 0), 0.75, colors.HexColor('#000000')),
+        ('LINEAFTER', (-1, 0), (-1, 0), 0.75, colors.HexColor('#000000')),
+        ('INNERGRID', (0, 0), (-1, 0), 0.5, colors.HexColor('#000000')),
+    ]))
+    story.append(srv_table)
 
-    row_srv = [
-        Paragraph("SERVICIO CLÍNICO:", st['cell_lbl_srv']),
-        "",
-        Paragraph(f"<b>{servicio_rec.upper()}</b>", st['cell_val_srv']),
-        "", "", ""
-    ]
+    # Suma = 540 pt: 28 + 322 + 115 + 75 = 540 pt
+    col_widths = [28, 322, 115, 75]
+
     row_hdr = [
         Paragraph("<b>N°</b>", st['hdr_table']),
         Paragraph("<b>ACCESORIO / INSUMO</b>", st['hdr_table_left']),
-        Paragraph("<b>ID CAJA</b>", st['hdr_table']),
-        Paragraph("<b>UBICACIÓN BODEGA</b>", st['hdr_table']),
         Paragraph("<b>CÓD. BARRAS</b>", st['hdr_table']),
         Paragraph("<b>CANTIDAD</b>", st['hdr_table']),
     ]
 
-    acc_table_data = [row_srv, row_hdr]
+    acc_table_data = [row_hdr]
 
     total_unidades = 0
     for idx, it in enumerate(raw_items, 1):
         nom_i = (it.get("nombre_accesorio") or it.get("nombre_caja") or "Accesorio médico").replace("geringa", "jeringa").replace("Geringa", "Jeringa")
-        caja_i = it.get("id_caja") or "-"
-        est_sec = it.get("ubicacion_bodega") or " · ".join(p for p in [it.get("estanteria_label") or it.get("estanteria_id"), it.get("seccion_label") or it.get("seccion_id")] if p) or "-"
         barcode_i = it.get("barcode") or "-"
         try:
             cant_num = int(it.get("cantidad") or 1)
@@ -1662,9 +1668,7 @@ def generate_entrega_accesorio_pdf(record: dict) -> bytes:
         acc_table_data.append([
             Paragraph(f"<b>{idx}</b>", st['cell_center']),
             Paragraph(f"<b>{nom_i}</b>", st['cell_val_bold']),
-            Paragraph(f"<font size=6.8><b>{caja_i}</b></font>", st['cell_code']),
-            Paragraph(est_sec, st['cell_center']),
-            Paragraph(f"<font size=7>{barcode_i}</font>", st['cell_center']),
+            Paragraph(f"<font size=7.5>{barcode_i}</font>", st['cell_center']),
             Paragraph(f"<b>{cant_num} un.</b>", st['cell_center']),
         ])
 
@@ -1673,42 +1677,31 @@ def generate_entrega_accesorio_pdf(record: dict) -> bytes:
         acc_table_data.append([
             Paragraph(f"<font color='#000000'>{idx}</font>", st['cell_center']),
             Paragraph("&nbsp;", st['cell_val']),
-            Paragraph("&nbsp;", st['cell_code']),
-            Paragraph("&nbsp;", st['cell_center']),
             Paragraph("&nbsp;", st['cell_center']),
             Paragraph("&nbsp;", st['cell_center']),
         ])
 
     acc_table_style = [
-        ('SPAN', (0, 0), (1, 0)),
-        ('SPAN', (2, 0), (5, 0)),
         ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#f2f2f2')),
         ('VALIGN', (0, 0), (-1, 0), 'MIDDLE'),
+        ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
         ('TOPPADDING', (0, 0), (-1, 0), 5),
         ('BOTTOMPADDING', (0, 0), (-1, 0), 5),
-        ('LEFTPADDING', (0, 0), (-1, 0), 6),
-        ('RIGHTPADDING', (0, 0), (-1, 0), 6),
-
-        ('BACKGROUND', (0, 1), (-1, 1), colors.HexColor('#f2f2f2')),
-        ('VALIGN', (0, 1), (-1, 1), 'MIDDLE'),
-        ('ALIGN', (0, 1), (-1, 1), 'CENTER'),
-        ('TOPPADDING', (0, 1), (-1, 1), 5),
-        ('BOTTOMPADDING', (0, 1), (-1, 1), 5),
-        ('LEFTPADDING', (0, 1), (-1, 1), 3),
-        ('RIGHTPADDING', (0, 1), (-1, 1), 3),
+        ('LEFTPADDING', (0, 0), (-1, 0), 4),
+        ('RIGHTPADDING', (0, 0), (-1, 0), 4),
 
         ('BOX', (0, 0), (-1, -1), 0.75, colors.HexColor('#000000')),
         ('INNERGRID', (0, 0), (-1, -1), 0.5, colors.HexColor('#000000')),
-        ('VALIGN', (0, 2), (-1, -1), 'MIDDLE'),
-        ('TOPPADDING', (0, 2), (-1, -1), 5),
-        ('BOTTOMPADDING', (0, 2), (-1, -1), 5),
-        ('LEFTPADDING', (0, 2), (-1, -1), 4),
-        ('RIGHTPADDING', (0, 2), (-1, -1), 4),
+        ('VALIGN', (0, 1), (-1, -1), 'MIDDLE'),
+        ('TOPPADDING', (0, 1), (-1, -1), 5),
+        ('BOTTOMPADDING', (0, 1), (-1, -1), 5),
+        ('LEFTPADDING', (0, 1), (-1, -1), 4),
+        ('RIGHTPADDING', (0, 1), (-1, -1), 4),
     ]
-    for r_i in range(2, len(acc_table_data)):
+    for r_i in range(1, len(acc_table_data)):
         acc_table_style.append(('BACKGROUND', (0, r_i), (-1, r_i), colors.HexColor('#ffffff')))
 
-    acc_table = Table(acc_table_data, colWidths=col_widths, repeatRows=2)
+    acc_table = Table(acc_table_data, colWidths=col_widths, repeatRows=1)
     acc_table.setStyle(TableStyle(acc_table_style))
     story.append(acc_table)
     story.append(Spacer(1, 10))

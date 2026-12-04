@@ -3521,31 +3521,16 @@ def get_entrega_accesorio_pdf(id_or_folio: str, download: bool = False, user_id:
             "cantidad": record.get("cantidad") or 1,
         }]
 
-    # Mapa legible de estanterías (Estante #N)
-    cursor.execute("SELECT DISTINCT estanteria_id FROM inventario WHERE estanteria_id IS NOT NULL ORDER BY estanteria_id ASC")
-    est_map = {r["estanteria_id"]: f"Estante #{idx}" for idx, r in enumerate(cursor.fetchall(), 1)}
-
-    # Enriquecer cada accesorio con ubicación legible en bodega y código de barras desde inventario
+    # Enriquecer cada accesorio con código de barras y nombre desde inventario si falta
     for it in parsed_items:
         caja_id = (it.get("id_caja") or "").strip()
         if caja_id:
             cursor.execute(
-                "SELECT estanteria_id, seccion_id, barcode, nombre_caja FROM inventario WHERE id_caja = ? LIMIT 1",
+                "SELECT barcode, nombre_caja FROM inventario WHERE id_caja = ? LIMIT 1",
                 (caja_id,)
             )
             inv_row = cursor.fetchone()
             if inv_row:
-                raw_est = inv_row["estanteria_id"] or ""
-                raw_sec = inv_row["seccion_id"] or ""
-                est_label = est_map.get(raw_est, raw_est)
-                sec_label = raw_sec
-                if "_sec_" in raw_sec:
-                    sec_part = raw_sec.split("_sec_")[-1]
-                    if sec_part.isdigit():
-                        sec_label = f"Repisa {sec_part}"
-                it["estanteria_label"] = est_label
-                it["seccion_label"] = sec_label
-                it["ubicacion_bodega"] = " · ".join(p for p in [est_label, sec_label] if p) or "-"
                 it.setdefault("barcode", inv_row["barcode"] or "")
                 if not it.get("nombre_accesorio"):
                     it["nombre_accesorio"] = inv_row["nombre_caja"] or caja_id
